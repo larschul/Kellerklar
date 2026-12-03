@@ -4,7 +4,8 @@ import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { afterEach, test, expect, vi } from 'vitest';
 import PersonalPeakAssistant from './PersonalPeakAssistant';
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ i18n: { language: 'de-CH' } }) }));
+const translation = vi.hoisted(() => ({ i18n: { language: 'de-CH' } }));
+vi.mock('react-i18next', () => ({ useTranslation: () => translation }));
 afterEach(cleanup);
 
 function Harness({ initial, onSubmit }) {
@@ -41,4 +42,14 @@ test('incomplete or reversed window cannot overwrite existing peak fields', () =
     expect(onSubmit).not.toHaveBeenCalled();
     view.unmount();
   }
+});
+
+test('missing translation instance falls back to English without changing form', () => {
+  const previous = translation.i18n;
+  try {
+    translation.i18n = undefined;
+    render(<Harness initial={base} onSubmit={vi.fn()} />);
+    expect(screen.getByLabelText('Personal maturity preference')).toBeTruthy();
+    expect(readForm()).toEqual(base);
+  } finally { translation.i18n = previous; }
 });
