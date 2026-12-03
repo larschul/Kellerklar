@@ -7,7 +7,7 @@ export default function PersonalPeakAssistant({ form, setForm }) {
   const [preference, setPreference] = useState('balanced');
   const id = useId();
   const { i18n } = useTranslation();
-  const de = (i18n.resolvedLanguage || i18n.language || '').startsWith('de');
+  const de = (i18n?.resolvedLanguage || i18n?.language || '').startsWith('de');
   const text = de ? {
     heading: 'Persönliche Reifepräferenz', early: 'Jugendliche Frische',
     balanced: 'Ausgewogene Entwicklung', late: 'Ausgeprägte Reifearomatik',
