@@ -11,6 +11,7 @@ import RatingInput from '../RatingInput';
 import { isOnOrder, toMonthInput } from '../../utils/onOrder';
 import { parseVintageInput, vintageInputProps } from '../../utils/vintage';
 import { useContributionReviewed } from '../../utils/contributionReview';
+import PersonalPeakAssistant from './PersonalPeakAssistant';
 
 const ImageUpload = lazy(() => import('../ImageUpload'));
 const ImageGallery = lazy(() => import('../ImageGallery'));
@@ -300,6 +301,7 @@ function EditForm({ bottle, onSaved, onCancel, onImageUploaded, lotSiblingIds = 
           </div>
         </div>
         <p className="help-text">{t('addBottle.drinkWindowHint')}</p>
+        <PersonalPeakAssistant form={form} setForm={setForm} />
         {lotSiblingIds.length > 0 && (
           <div className="bd-lot-apply">
             <label className="bd-lot-apply-label">
