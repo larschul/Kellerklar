@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package ch.kellerklar.local;
+
+import java.math.BigDecimal;
+import java.util.Locale;
+
+public final class Bottle {
+    public long id;
+    public String producer = "", name = "", rack = "", slot = "", notes = "";
+    public Integer vintage, drinkFrom, drinkUntil, peakFrom, peakUntil;
+    public Long priceCents;
+    public boolean consumed;
+
+    public static Integer year(String value) {
+        if (value == null || value.trim().isEmpty()) return null;
+        String v = value.trim();
+        if (!v.matches("[0-9]{4}")) throw new IllegalArgumentException("Jahr bitte vierstellig eingeben (1900–2200).");
+        int n = Integer.parseInt(v);
+        if (n < 1900 || n > 2200) throw new IllegalArgumentException("Jahr muss zwischen 1900 und 2200 liegen.");
+        return n;
+    }
+
+    public static Long cents(String value) {
+        if (value == null || value.trim().isEmpty()) return null;
+        String v = value.trim().replace(',', '.');
+        if (!v.matches("[0-9]{1,9}(\\.[0-9]{1,2})?")) throw new IllegalArgumentException("Preis in CHF mit max. zwei Dezimalstellen eingeben.");
+        return new BigDecimal(v).movePointRight(2).longValueExact();
+    }
+
+    public static String price(Long cents) {
+        return cents == null ? "" : String.format(Locale.ROOT, "%d.%02d", cents / 100, cents % 100);
+    }
+
+    public void validate() {
+        producer = clean(producer, 250); name = clean(name, 250);
+        rack = clean(rack, 120); slot = clean(slot, 120); notes = clean(notes, 10000);
+        if (name.isEmpty()) throw new IllegalArgumentException("Bitte einen Weinnamen eingeben.");
+        if (rack.isEmpty() != slot.isEmpty()) throw new IllegalArgumentException("Regal und Flaschenplatz gemeinsam angeben oder beide leer lassen.");
+        for (Integer y : new Integer[]{vintage, drinkFrom, drinkUntil, peakFrom, peakUntil})
+            if (y != null && (y < 1900 || y > 2200)) throw new IllegalArgumentException("Ungültiges Jahr.");
+        if ((drinkFrom == null) != (drinkUntil == null) || drinkFrom != null && drinkFrom > drinkUntil)
+            throw new IllegalArgumentException("Trinkfenster: beide Jahre und in richtiger Reihenfolge angeben.");
+        if ((peakFrom == null) != (peakUntil == null) || peakFrom != null &&
+                (drinkFrom == null || peakFrom > peakUntil || peakFrom < drinkFrom || peakUntil > drinkUntil))
+            throw new IllegalArgumentException("Persönliches Fenster muss vollständig innerhalb des Trinkfensters liegen.");
+        if (priceCents != null && (priceCents < 0 || priceCents > 99999999999L))
+            throw new IllegalArgumentException("Ungültiger Preis.");
+    }
+
+    private static String clean(String value, int max) {
+        String v = value == null ? "" : value.trim();
+        if (v.length() > max) throw new IllegalArgumentException("Text ist zu lang.");
+        return v;
+    }
+
+    static String normalize(String s) { return s.trim().toLowerCase(Locale.ROOT); }
+
+    // Port of frontend/src/utils/personalPeak.mjs, not a maturity forecast.
+    public static int[] suggest(int from, int until, int preference) {
+        if (from < 1900 || until > 2200 || from > until || preference < 0 || preference > 2)
+            throw new IllegalArgumentException("Ungültiges Trinkfenster.");
+        int span = until - from;
+        return new int[]{from + span * preference / 3, from + (span * (preference + 1) + 2) / 3};
+    }
+
+    public String maturity(int year) {
+        if (consumed) return "Getrunken";
+        if (drinkFrom == null || drinkUntil == null) return "Trinkfenster offen";
+        if (year < drinkFrom) return "Noch lagern";
+        if (year > drinkUntil) return "Trinkfenster überschritten";
+        if (peakFrom != null && year >= peakFrom && year <= peakUntil) return "Persönliches Trinkfenster";
+        return "Trinkbereit";
+    }
+}
