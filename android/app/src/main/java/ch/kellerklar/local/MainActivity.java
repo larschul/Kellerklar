@@ -39,6 +39,8 @@ import java.util.List;
 import java.util.Arrays;
 import java.util.TreeSet;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.HashSet;
 import java.util.Locale;
 
 public final class MainActivity extends Activity {
@@ -59,12 +61,20 @@ public final class MainActivity extends Activity {
     private String query="";
     private List<Bottle> bottles=new ArrayList<>();
     private int visibleLimit=80;
-    private final String[] filterNames={"Land","Region","Weintyp","Rebsorten","Regal","Jahrgang"};
+    private final String[] filterNames={"Land","Region","Weintyp","Rebsorten","Regal","Jahrgang","Fach / Platz"};
     private String[] filters=new String[filterNames.length];
     private int maturityFilter=0, sortOrder=0;
     private Button filterButton;
     private EditText[] scanFields;
     private int scanToken=0;
+    private CheckBox sharedBox;
+    private LinearLayout extraVintageContainer;
+    private Button addVintageButton;
+    private static final class VintageRow {
+        final EditText year,quantity;
+        VintageRow(EditText year,EditText quantity){this.year=year;this.quantity=quantity;}
+    }
+    private final ArrayList<VintageRow> extraVintages=new ArrayList<>();
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -83,6 +93,10 @@ public final class MainActivity extends Activity {
                 ArrayList<String> values=state.getStringArrayList("draft");
                 if(values!=null&&values.size()==draftFields.size())
                     for(int i=0;i<values.size();i++)draftFields.get(i).setText(values.get(i));
+                if(sharedBox!=null)sharedBox.setChecked(state.getBoolean("sharedSlot",b.sharedSlot));
+                ArrayList<String> extra=state.getStringArrayList("vintageDraft");
+                if(extra!=null)for(int i=0;i+1<extra.size()&&extraVintages.size()<20;i+=2)
+                    addVintageRow(extra.get(i),extra.get(i+1));
                 if(state.getBoolean("pendingPhoto")&&draftPhoto().isFile()){
                     try(FileInputStream in=new FileInputStream(draftPhoto());ByteArrayOutputStream out=new ByteArrayOutputStream()){
                         byte[] buf=new byte[8192]; int n;
@@ -102,6 +116,10 @@ public final class MainActivity extends Activity {
             ArrayList<String> values=new ArrayList<>();
             for(EditText e:draftFields)values.add(val(e));
             out.putStringArrayList("draft",values);out.putBoolean("pendingPhoto",pendingPicture!=null);
+            out.putBoolean("sharedSlot",sharedBox!=null&&sharedBox.isChecked());
+            ArrayList<String> extra=new ArrayList<>();
+            for(VintageRow row:extraVintages){extra.add(val(row.year));extra.add(val(row.quantity));}
+            out.putStringArrayList("vintageDraft",extra);
         }
         super.onSaveInstanceState(out);
     }
@@ -152,7 +170,7 @@ public final class MainActivity extends Activity {
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); return body;
     }
     private void home() {
-        scanToken++; scanFields=null; editing=false; currentBottle=null; pendingPicture=null; draftFields.clear(); draftPhoto().delete(); cameraFile().delete(); base(); bottles=db.list();
+        scanToken++; scanFields=null; sharedBox=null; extraVintageContainer=null; extraVintages.clear(); editing=false; currentBottle=null; pendingPicture=null; draftFields.clear(); draftPhoto().delete(); cameraFile().delete(); base(); bottles=db.list();
         root.addView(label("Kellerklar",30,WINE,true));
         int active=0, priced=0; long total=0;
         for(Bottle b:bottles) if(!b.consumed) { active++; if(b.priceCents!=null){priced++;total+=b.priceCents;} }
@@ -182,7 +200,8 @@ public final class MainActivity extends Activity {
             case 2:return b.wineType;
             case 3:return b.grapes;
             case 4:return b.rack;
-            default:return str(b.vintage);
+            case 5:return str(b.vintage);
+            default:return b.slot;
         }
     }
     private int activeFilters() {
@@ -213,7 +232,7 @@ public final class MainActivity extends Activity {
             int selected=0;
             for(int j=0;j<data.size();j++){
                 String val=data.get(j);
-                display.add(val==null?"Alle":val.isEmpty()?"Nicht erfasst / NV":val);
+                display.add(val==null?"Alle":val.isEmpty()?(i==5?"Nicht erfasst / NV":"Nicht erfasst"):val);
                 if(val!=null&&filters[i]!=null&&val.equalsIgnoreCase(filters[i]))selected=j;
             }
             values.add(data);selectors.add(spinner(body,filterNames[i],display,selected));
@@ -251,26 +270,59 @@ public final class MainActivity extends Activity {
         filterButton.setText("Filter & Sortierung"+(activeFilters()==0?"":" ("+activeFilters()+")"));
         int found=matches.size();
         list.addView(label(found+" "+(found==1?"Flasche":"Flaschen"),14,MUTED,true));gap(list,8);
-        for(int i=0;i<Math.min(found,visibleLimit);i++) {
-            Bottle b=matches.get(i); LinearLayout card=vertical();card.setPadding(dp(14),dp(12),dp(14),dp(12));card.setBackground(rounded(WHITE,12));
-            card.addView(label(b.name+(b.vintage==null?"":" · "+b.vintage),19,INK,true));
+        LinkedHashMap<List<Object>,List<Bottle>> grouped=new LinkedHashMap<>();
+        for(Bottle b:matches)grouped.computeIfAbsent(b.groupKey(),k->new ArrayList<>()).add(b);
+        List<List<Bottle>> cards=new ArrayList<>(grouped.values());
+        for(int i=0;i<Math.min(cards.size(),visibleLimit);i++) {
+            List<Bottle> group=cards.get(i);Bottle b=group.get(0);LinearLayout card=vertical();card.setPadding(dp(14),dp(12),dp(14),dp(12));card.setBackground(rounded(WHITE,12));
+            card.addView(label((group.size()>1?group.size()+" × ":"")+b.name+(b.vintage==null?"":" · "+b.vintage),19,INK,true));
             if(!b.producer.isEmpty())card.addView(label(b.producer,14,MUTED,false));
             String origin=b.country+(b.country.isEmpty()||b.region.isEmpty()?"":" · ")+b.region;
             if(!origin.isEmpty())card.addView(label(origin,14,MUTED,false));
             if(!b.wineType.isEmpty()||!b.grapes.isEmpty())card.addView(label(b.wineType+(b.wineType.isEmpty()||b.grapes.isEmpty()?"":" · ")+b.grapes,13,MUTED,false));
-            String loc=b.rack.isEmpty()?"Noch kein Lagerplatz":b.rack+" / "+b.slot;
+            String loc=b.rack.isEmpty()?"Noch kein Lagerplatz":b.rack+" / "+b.slot+(b.sharedSlot?" · Grossfach":"");
             card.addView(label(loc,14,MUTED,false));gap(card,5);
             card.addView(label(b.maturity(now)+(b.drinkFrom==null?"":" · "+b.drinkFrom+"–"+b.drinkUntil),14,WINE,true));
             if(b.priceCents!=null)card.addView(label("Kaufpreis CHF "+Bottle.price(b.priceCents),13,MUTED,false));
-            card.setFocusable(true);card.setContentDescription(b.name+", Details bearbeiten");card.setOnClickListener(v->form(b));
+            card.setFocusable(true);card.setContentDescription(b.name+", Details bearbeiten");card.setOnClickListener(v->{if(group.size()==1)form(b);else groupDialog(group);});
             list.addView(card,new LinearLayout.LayoutParams(-1,-2));gap(list,8);
         }
-        if(found>visibleLimit)addButton(list,"Weitere "+Math.min(80,found-visibleLimit)+" von "+found+" anzeigen",false,()->{visibleLimit+=80;showResults();});
+        if(cards.size()>visibleLimit)addButton(list,"Weitere "+Math.min(80,cards.size()-visibleLimit)+" Einträge anzeigen",false,()->{visibleLimit+=80;showResults();});
         if(found==0){gap(list,24);list.addView(label(query.trim().isEmpty()&&activeFilters()==0?(history?"Noch keine getrunkenen Flaschen.":"Dein Keller ist noch leer. Erfasse die erste Flasche."):"Keine passenden Flaschen.",16,MUTED,false));}
+    }
+    private void groupDialog(List<Bottle> group) {
+        Bottle b=group.get(0);
+        ArrayList<String> actions=new ArrayList<>();
+        actions.add("Eine Flasche bearbeiten");
+        if(!b.consumed){actions.add("Eine Flasche entnehmen");actions.add("Weitere Flaschen dieses Weins erfassen");}
+        new AlertDialog.Builder(this).setTitle(group.size()+" × "+b.name+" "+str(b.vintage))
+            .setItems(actions.toArray(new String[0]),(d,w)->{
+                if(w==0)form(b);
+                else if(w==1)new AlertDialog.Builder(this).setTitle("Eine Flasche entnehmen?")
+                    .setMessage("Eine Flasche wird als getrunken markiert. Die übrigen bleiben im Bestand.")
+                    .setNegativeButton("Abbrechen",null).setPositiveButton("Entnehmen",(a,c)->{db.consume(b.id);home();}).show();
+                else form(b.additionalVintage(b.vintage));
+            }).setNegativeButton("Schliessen",null).show();
+    }
+    private EditText vintageInput(String hint,String value,int weight,LinearLayout row) {
+        EditText e=new EditText(this);e.setSingleLine(true);e.setTextColor(INK);e.setTextSize(16);
+        e.setInputType(InputType.TYPE_CLASS_NUMBER);e.setHint(hint);e.setText(value);
+        e.setBackground(rounded(WHITE,8));e.setPadding(dp(8),dp(8),dp(8),dp(8));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(48),weight);lp.setMarginEnd(dp(6));row.addView(e,lp);return e;
+    }
+    private void addVintageRow(String year,String quantity) {
+        if(extraVintageContainer==null||extraVintages.size()>=20)return;
+        LinearLayout row=horizontal();row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        EditText y=vintageInput("Jahr / NV",year,3,row),q=vintageInput("Anzahl",quantity,2,row);
+        VintageRow extra=new VintageRow(y,q);extraVintages.add(extra);
+        Button remove=button("−",false,()->{extraVintages.remove(extra);extraVintageContainer.removeView(row);if(addVintageButton!=null)addVintageButton.setEnabled(sharedBox.isChecked()&&extraVintages.size()<20);});
+        remove.setContentDescription("Jahrgang entfernen");row.addView(remove,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(6);extraVintageContainer.addView(row,lp);
+        if(addVintageButton!=null)addVintageButton.setEnabled(sharedBox.isChecked()&&extraVintages.size()<20);
     }
     private void form(Bottle bottle){form(bottle,false);}
     private void form(Bottle bottle,boolean restoreDraft) {
-        scanToken++; scanFields=null; editing=true; currentBottle=bottle; pendingPicture=null; draftFields.clear();
+        scanToken++; scanFields=null; sharedBox=null; extraVintageContainer=null; addVintageButton=null; extraVintages.clear(); editing=true; currentBottle=bottle; pendingPicture=null; draftFields.clear();
         if(!restoreDraft){draftPhoto().delete();cameraFile().delete();}
         base(); root.addView(label(bottle.id==0?"Flasche erfassen":"Flasche bearbeiten",25,WINE,true));
         LinearLayout body=scrollBody();
@@ -289,10 +341,25 @@ public final class MainActivity extends Activity {
             vintage=field(body,"Jahrgang (leer bei NV)",str(bottle.vintage),number),
             country=field(body,"Land",bottle.country,text), region=field(body,"Region",bottle.region,text),
             grapes=field(body,"Rebsorten (optional)",bottle.grapes,text), wineType=field(body,"Weintyp (z. B. Rotwein)",bottle.wineType,text),
-            rack=field(body,"Regal / Lagerbereich",bottle.rack,text), slot=field(body,"Einzelplatz / Startplatz (z. B. A-01)",bottle.slot,text);
+            rack=field(body,"Regal / Lagerbereich",bottle.rack,text), slot=field(body,"Platz / Fach (z. B. A-01)",bottle.slot,text);
         scanFields=new EditText[]{name,producer,vintage,country,region};
-        EditText quantity=bottle.id==0?field(body,"Anzahl identischer Flaschen (1–200)","1",number):null;
-        if(quantity!=null)body.addView(label("Bei mehreren Flaschen: fortlaufende Plätze ab Startplatz, z. B. A-01 bis A-06. Ohne Regal und Platz ebenfalls möglich.",13,MUTED,false));
+        gap(body,8);
+        sharedBox=new CheckBox(this);sharedBox.setText("Grossfach – mehrere Flaschen am gleichen Platz");sharedBox.setTextColor(INK);sharedBox.setChecked(bottle.sharedSlot);
+        body.addView(sharedBox);TextView storageHint=label("",13,MUTED,false);body.addView(storageHint);
+        EditText quantity=bottle.id==0?field(body,"Anzahl dieses Jahrgangs (1–200)","1",number):null;
+        if(quantity!=null){
+            gap(body,8);extraVintageContainer=vertical();body.addView(extraVintageContainer);
+            addVintageButton=button("+ Weiteren Jahrgang erfassen",false,()->addVintageRow("","1"));
+            body.addView(addVintageButton,new LinearLayout.LayoutParams(-1,dp(48)));
+            body.addView(label("Weitere Jahrgänge: Jahr und Anzahl. Weinname, Produzent, Herkunft und Grossfach bleiben gleich; Foto, Preis, Trinkfenster und Notizen gelten nur für den ersten Jahrgang.",13,MUTED,false));
+        }
+        Runnable updateLocation=()->{
+            boolean shared=sharedBox.isChecked();
+            storageHint.setText(shared?"Alle Flaschen teilen sich dieses Fach, auch unterschiedliche Weine und Jahrgänge.":"Bei mehreren Flaschen werden Einzelplätze fortlaufend nummeriert.");
+            if(addVintageButton!=null)addVintageButton.setEnabled(shared&&extraVintages.size()<20);
+        };
+        sharedBox.setOnCheckedChangeListener((button,checked)->updateLocation.run());
+        updateLocation.run();
         gap(body,12);
         LinearLayout details=vertical();
         addButton(body,"Weitere Angaben / Trinkreife",false,()->details.setVisibility(details.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
@@ -324,26 +391,36 @@ public final class MainActivity extends Activity {
                 Bottle b=new Bottle(); b.id=bottle.id;b.consumed=bottle.consumed;
                 b.name=val(name);b.producer=val(producer);b.vintage=Bottle.year(val(vintage));
                 b.country=val(country);b.region=val(region);b.grapes=val(grapes);b.wineType=val(wineType);
-                b.rack=val(rack);b.slot=val(slot);b.drinkFrom=Bottle.year(val(from));b.drinkUntil=Bottle.year(val(until));
+                b.rack=val(rack);b.slot=val(slot);b.sharedSlot=sharedBox.isChecked();b.drinkFrom=Bottle.year(val(from));b.drinkUntil=Bottle.year(val(until));
                 b.peakFrom=Bottle.year(val(peakFrom));b.peakUntil=Bottle.year(val(peakUntil));
                 b.priceCents=Bottle.cents(val(price));b.notes=val(notes);
-                int count=quantity==null?1:Bottle.quantity(val(quantity));
-                b.id=db.saveBatch(b,count,pendingPicture);
-                Toast.makeText(this,count==1?"Flasche gespeichert":count+" Flaschen gespeichert",Toast.LENGTH_SHORT).show();
+                int count=quantity==null?1:Bottle.quantity(val(quantity)),total=count;
+                ArrayList<Bottle> batches=new ArrayList<>();ArrayList<Integer> quantities=new ArrayList<>();
+                batches.add(b);quantities.add(count);
+                HashSet<Integer> years=new HashSet<>();years.add(b.vintage);
+                if(!extraVintages.isEmpty()&&!b.sharedSlot)throw new IllegalArgumentException("Aktiviere Grossfach oder entferne die zusätzlichen Jahrgänge.");
+                for(VintageRow row:extraVintages){
+                    Integer year=Bottle.year(val(row.year));
+                    if(!years.add(year))throw new IllegalArgumentException("Jeder Jahrgang darf pro Erfassung nur einmal vorkommen; passe seine Anzahl an.");
+                    int n=Bottle.quantity(val(row.quantity));total+=n;
+                    batches.add(b.additionalVintage(year));quantities.add(n);
+                }
+                b.id=db.saveBatches(batches,quantities,pendingPicture);
+                Toast.makeText(this,total==1?"Flasche gespeichert":total+" Flaschen gespeichert",Toast.LENGTH_SHORT).show();
                 ((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);
                 if(next){
                     Bottle fresh=new Bottle();
                     try {if(!b.rack.isEmpty()&&!b.slot.isEmpty()){
-                        fresh.slot=Bottle.batchSlot(b.slot,count);fresh.rack=b.rack;
+                        fresh.slot=b.storageSlot(count);fresh.rack=b.rack;fresh.sharedSlot=b.sharedSlot;
                     }}catch(IllegalArgumentException ignored){}
                     form(fresh);
                 }else{history=b.consumed;query="";Arrays.fill(filters,null);maturityFilter=0;home();}
-            } catch(SQLiteConstraintException e){error("Mindestens ein Einzelplatz ist bereits belegt. Keine Flasche wurde gespeichert.");}
+            } catch(SQLiteConstraintException e){error("Ein Einzelplatz ist belegt oder das Fach wird bereits mit einem anderen Platztyp genutzt. Keine Flasche wurde gespeichert.");}
               catch(Exception e){error(e.getMessage());}
         };
         if(bottle.id!=0) {
             if(!bottle.consumed) addButton(body,"Als getrunken markieren",false,()->new AlertDialog.Builder(this).setTitle("Flasche getrunken?")
-                .setMessage("Die gespeicherten Angaben bleiben im Archiv. Der Regalplatz wird frei. Noch ungespeicherte Änderungen werden verworfen.")
+                .setMessage("Die gespeicherten Angaben bleiben im Archiv. Die übrigen Flaschen im Grossfach bleiben erhalten. Noch ungespeicherte Änderungen werden verworfen.")
                 .setNegativeButton("Abbrechen",null).setPositiveButton("Getrunken",(d,w)->{db.consume(bottle.id);home();}).show());
             addButton(body,"Flasche löschen",false,()->new AlertDialog.Builder(this).setTitle("Flasche endgültig löschen?")
                 .setMessage("Auch das Foto und die Notizen werden entfernt.").setNegativeButton("Abbrechen",null)

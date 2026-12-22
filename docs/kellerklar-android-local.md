@@ -2,6 +2,14 @@
 
 The Android-only delivery is a separate native Android module in `android/`. It does not require Cellarion's Docker services, a login, a hosting subscription, a network permission or a continuously running service. The original AGPL-3.0 Cellarion fork and the web proof of concept remain intact. The already-tested personal-peak algorithm is ported from `frontend/src/utils/personalPeak.mjs`; the other existing web features must be adapted to local storage rather than assumed to work automatically. This is a new local client, not the Cellarion hosted app or a clone of InVintory.
 
+## 0.4-alpha — shared compartments and mixed vintages (22 December 2026)
+
+- Select Grossfach for a named location that accepts multiple physical bottles. Different vintages and different wines can share the exact same rack and compartment. Existing individual slots remain unique; mixing individual and shared location types at an occupied location is blocked.
+- Additional vintages of the same wine are entered with year and quantity, in one atomic transaction. Common wine identity and location are inherited; photo, price, notes and drinking window are not copied to other vintages.
+- Save & continue retains the named compartment for the next wine. Identical physical bottles in shared compartments are grouped in the overview by vintage and metadata; edit or consume one bottle from the group. They remain individually persisted. Filter by compartment or rack.
+- Database v3 migration preserves old records and photos. JSON v3 and CSV include location type; v1/v2 JSON import assumes individual slots.
+- Device acceptance: add three 2018 and two 2020 bottles in the same compartment; add a different wine there; consume one; verify remaining counts, filters, and v3 export/restore. Test an individual-slot collision and reject attempts to mix storage types. Debug APK signing compatibility is not proven; export before any update.
+
 ## 0.3-alpha — geography, label OCR and filters (22 December 2026)
 
 - Country, wine region, grapes and wine type are optional local fields. Database v2 migrates v1 without deleting records or photos; JSON v2 exports all new fields, imports v1 with those fields empty. CSV includes them.

@@ -53,6 +53,19 @@ public final class BottleTest {
             check(r[0]==a+(int)Math.floor((z-a)*p/3.0));
             check(r[1]==a+(int)Math.ceil((z-a)*(p+1)/3.0));
         }
+        Bottle shared=new Bottle();
+        shared.name="Cuvée";shared.producer="Domaine";shared.country="Schweiz";
+        shared.rack=" R1 ";shared.slot=" Fach A ";shared.sharedSlot=true;shared.vintage=2018;
+        shared.drinkFrom=2020;shared.drinkUntil=2030;shared.priceCents=2500L;shared.notes="2018 tasting";
+        shared.validate();check(shared.storageSlot(19).equals("Fach A"));
+        Bottle another=shared.additionalVintage(2020);another.validate();
+        check(another.sharedSlot&&another.rack.equals("R1")&&another.slot.equals("Fach A")&&another.vintage==2020);
+        check(another.priceCents==null&&another.drinkFrom==null&&another.notes.isEmpty());
+        check(!shared.groupKey().equals(another.groupKey()));
+        Bottle same=shared.additionalVintage(2018);same.drinkFrom=2020;same.drinkUntil=2030;same.priceCents=2500L;same.notes="2018 tasting";
+        check(shared.groupKey().equals(same.groupKey()));
+        same.slot="";invalid(same::validate);
+        check(!shared.additionalVintage(2019).groupKey().equals(shared.groupKey()));
         System.out.println("Bottle domain checks passed: "+checks);
     }
 }

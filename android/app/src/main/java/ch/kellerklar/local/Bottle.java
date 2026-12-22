@@ -12,7 +12,7 @@ public final class Bottle {
     public String country = "", region = "", grapes = "", wineType = "";
     public Integer vintage, drinkFrom, drinkUntil, peakFrom, peakUntil;
     public Long priceCents;
-    public boolean consumed;
+    public boolean consumed, sharedSlot;
 
     public static Integer year(String value) {
         if (value == null || value.trim().isEmpty()) return null;
@@ -53,11 +53,32 @@ public final class Bottle {
         return m.group(1) + String.format(Locale.ROOT, "%0"+m.group(2).length()+"d", number);
     }
 
+    public String storageSlot(int offset) {
+        return sharedSlot ? slot.trim() : batchSlot(slot,offset);
+    }
+
+    /** Additional vintages inherit wine identity and location, not vintage-specific data. */
+    public Bottle additionalVintage(Integer year) {
+        Bottle b=new Bottle();
+        b.name=name;b.producer=producer;b.country=country;b.region=region;b.grapes=grapes;b.wineType=wineType;
+        b.rack=rack;b.slot=slot;b.sharedSlot=sharedSlot;b.vintage=year;
+        return b;
+    }
+
+    /** Physical bottles remain independent; identical contents of a shared bin can be listed together. */
+    public java.util.List<Object> groupKey() {
+        if (!sharedSlot) return java.util.Collections.singletonList(id);
+        return java.util.Arrays.asList(normalize(rack),normalize(slot),normalize(name),normalize(producer),
+            vintage,normalize(country),normalize(region),normalize(grapes),normalize(wineType),
+            drinkFrom,drinkUntil,peakFrom,peakUntil,priceCents,notes,consumed);
+    }
+
     public void validate() {
         producer = clean(producer, 250); name = clean(name, 250);
         country = clean(country, 120); region = clean(region, 180); grapes = clean(grapes, 250); wineType = clean(wineType, 80);
         rack = clean(rack, 120); slot = clean(slot, 120); notes = clean(notes, 10000);
         if (name.isEmpty()) throw new IllegalArgumentException("Bitte einen Weinnamen eingeben.");
+        if (sharedSlot && (rack.isEmpty() || slot.isEmpty())) throw new IllegalArgumentException("Für ein Grossfach Regal und Fach angeben.");
         if (rack.isEmpty() != slot.isEmpty()) throw new IllegalArgumentException("Regal und Flaschenplatz gemeinsam angeben oder beide leer lassen.");
         for (Integer y : new Integer[]{vintage, drinkFrom, drinkUntil, peakFrom, peakUntil})
             if (y != null && (y < 1900 || y > 2200)) throw new IllegalArgumentException("Ungültiges Jahr.");
