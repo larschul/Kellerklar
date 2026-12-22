@@ -124,10 +124,12 @@ public final class Bottle {
 
     static String normalize(String s) { return s == null ? "" : s.trim().toLowerCase(Locale.ROOT); }
 
-    public static final String[] MATURITY_FILTERS = {"Alle", "Jetzt trinkbereit", "Persönliches Trinkfenster", "Noch lagern", "Trinkfenster überschritten", "Trinkfenster offen"};
+    public static final String[] MATURITY_FILTERS = {"Alle", "Jetzt trinkbereit", "Persönliches Trinkfenster", "Noch lagern", "Trinkfenster überschritten", "Trinkfenster offen", "Bald trinken", "Dringend / bald trinken"};
     public boolean matchesMaturity(int filter, int year) {
         if (filter == 0) return true;
         if (consumed) return false;
+        if (filter == 6) return drinkingPriority(year)==1;
+        if (filter == 7) return drinkingPriority(year)<=1;
         String state = maturity(year);
         if (filter == 1) return state.equals("Trinkbereit") || state.equals("Persönliches Trinkfenster");
         return filter >= 2 && filter < MATURITY_FILTERS.length && state.equals(MATURITY_FILTERS[filter]);
@@ -151,6 +153,25 @@ public final class Bottle {
         return new int[]{from + span * preference / 3, from + (span * (preference + 1) + 2) / 3};
     }
 
+    /** Calendar-year resolution: 0 overdue, 1 ends this/next year, 2 ready,
+        3 later, 4 unknown, 5 consumed. Never infer maturity from age alone. */
+    public int drinkingPriority(int year) {
+        if(consumed)return 5;
+        if(drinkFrom==null||drinkUntil==null)return 4;
+        if(year>drinkUntil)return 0;
+        if(year<drinkFrom)return 3;
+        return drinkUntil<=year+1?1:2;
+    }
+    public String priorityLabel(int year) {
+        switch(drinkingPriority(year)){
+            case 0:return "Trinkfenster überschritten";
+            case 1:return "Bald trinken";
+            case 2:return maturity(year);
+            case 3:return "Noch lagern";
+            case 4:return "Trinkfenster unbekannt";
+            default:return "Getrunken";
+        }
+    }
     public String maturity(int year) {
         if (consumed) return "Getrunken";
         if (drinkFrom == null || drinkUntil == null) return "Trinkfenster offen";

@@ -85,6 +85,14 @@ public final class BottleTest {
         cellarB.vintage=2016;cellarB.bottleMl=1500;check(!ResearchKey.id(cellarA).equals(ResearchKey.id(cellarB)));
         check(cellarA.matchesSearch("home"));check(cellarA.additionalVintage(2020).cellar.equals("Home"));
         cellarB.cellar="";invalid(cellarB::validate);
+        Bottle priority=new Bottle();priority.name="Test";check(priority.drinkingPriority(2026)==4);
+        priority.drinkFrom=2020;priority.drinkUntil=2025;check(priority.drinkingPriority(2026)==0&&priority.matchesMaturity(7,2026));
+        priority.drinkUntil=2026;check(priority.drinkingPriority(2026)==1&&priority.matchesMaturity(6,2026));
+        priority.drinkUntil=2027;check(priority.drinkingPriority(2026)==1&&priority.matchesMaturity(7,2026));
+        priority.drinkUntil=2028;check(priority.drinkingPriority(2026)==2&&!priority.matchesMaturity(7,2026));
+        priority.drinkFrom=2027;priority.drinkUntil=2027;check(priority.drinkingPriority(2026)==3&&!priority.matchesMaturity(6,2026));
+        priority.consumed=true;check(priority.drinkingPriority(2026)==5&&!priority.matchesMaturity(7,2026));
+        check(!unknown.matchesMaturity(7,2026));
         System.out.println("Bottle domain checks passed: "+checks);
     }
 }

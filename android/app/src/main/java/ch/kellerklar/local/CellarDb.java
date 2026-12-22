@@ -139,6 +139,15 @@ final class CellarDb extends SQLiteOpenHelper {
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
+    void updateDrinkingWindow(List<Bottle> group,Bottle value) {
+        value.validate();ContentValues v=new ContentValues();v.put("drinkFrom",value.drinkFrom);v.put("drinkUntil",value.drinkUntil);
+        v.putNull("peakFrom");v.putNull("peakUntil");
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+        try{for(Bottle b:group)if(db.update("bottles",v,"id=? AND consumed=0",new String[]{Long.toString(b.id)})!=1)
+            throw new IllegalStateException("Flasche nicht mehr im Bestand.");
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
     void consume(long id) {
         ContentValues v = new ContentValues(); v.put("consumed", 1);
         getWritableDatabase().update("bottles", v, "id=?", new String[]{Long.toString(id)});

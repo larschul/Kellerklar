@@ -1,5 +1,12 @@
 # Kellerklar – Android-only (0.1-alpha)
 
+## 0.7-alpha — urgent drinking priorities and intake efficiency
+
+- Dashboard highlights the earliest ending known drinking windows, scoped to the chosen cellar, with grouped quantities and locations. Overdue, ending in this/next calendar year, ready, later, and unknown are separate. This is not a spoilage prediction or forecast.
+- Tap urgent/unknown counts to filter; set the window for a grouped shared-bin entry in a single transaction. No new database fields or format changes.
+- Capturing a label keeps the photo without opening the OCR dialog. OCR remains explicitly opt-in. Search and reuse existing wine identity metadata without copying vintage, quantity, price, photo or location.
+- Same release signing certificate as 0.6; APK signing is done outside GitHub. Confirm actual backup restore and in-place update on the target Android before trusting real collection data. Research-based drinking windows and catalog matching are not implemented in 0.7.
+
 The Android-only delivery is a separate native Android module in `android/`. It does not require Cellarion's Docker services, a login, a hosting subscription, a network permission or a continuously running service. The original AGPL-3.0 Cellarion fork and the web proof of concept remain intact. The already-tested personal-peak algorithm is ported from `frontend/src/utils/personalPeak.mjs`; the other existing web features must be adapted to local storage rather than assumed to work automatically. This is a new local client, not the Cellarion hosted app or a clone of InVintory.
 
 ## 0.6-alpha — separate cellars and research exchange
