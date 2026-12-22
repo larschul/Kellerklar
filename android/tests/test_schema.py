@@ -27,29 +27,41 @@ def rejected(fn):
     raise AssertionError("Location conflict accepted")
 
 # Migration from each previous schema; preserve original metadata, image, and occupied slot.
-for version in (1,2):
+for version in (1,2,3):
     old = sqlite3.connect(":memory:")
-    legacy_create = re.sub(r", sharedSlot INTEGER NOT NULL DEFAULT 0 CHECK\(sharedSlot IN \(0,1\)\)", "", creation[0])
-    if version == 1:
+    legacy_create = re.sub(r", (bottleMl|marketLowCents|marketValueCents) INTEGER|, (marketSource|marketAsOf) TEXT NOT NULL DEFAULT ''", "", creation[0])
+    if version<3:
+        legacy_create = re.sub(r", sharedSlot INTEGER NOT NULL DEFAULT 0 CHECK\(sharedSlot IN \(0,1\)\)", "", legacy_create)
+    if version==1:
         legacy_create = re.sub(r", (country|region|grapes|wineType) TEXT NOT NULL DEFAULT ''", "", legacy_create)
     old.execute(legacy_create)
-    old.execute("CREATE UNIQUE INDEX unique_active_slot ON bottles(rackKey,slotKey) WHERE consumed=0 AND rackKey<>'' AND slotKey<>''")
+    if version<3:
+        old.execute("CREATE UNIQUE INDEX unique_active_slot ON bottles(rackKey,slotKey) WHERE consumed=0 AND rackKey<>'' AND slotKey<>''")
+    else:
+        for statement in creation[1:]: old.execute(statement)
     old.execute("INSERT INTO bottles(producer,name,rack,slot,rackKey,slotKey,notes,photo) VALUES('Domaine','Historic','A','01','a','01','note',?)", (b"photo",))
-    if version==2:
+    if version>=2:
         old.execute("UPDATE bottles SET country='France',region='Burgund',grapes='Pinot Noir',wineType='Rotwein'")
+    if version==3:
+        add(old,"B","Box",shared=1,vintage=2021)
+        add(old,"B","Box",shared=1,vintage=2022)
     for statement in migration:
-        if version==1 or " sharedSlot " in statement:
+        is_market=any(" "+field+" " in statement for field in ("bottleMl","marketLowCents","marketValueCents","marketSource","marketAsOf"))
+        if is_market or (version<3 and " sharedSlot " in statement) or version==1:
             old.execute(statement)
-    old.execute(drop)
-    for statement in creation[1:]:
-        old.execute(statement)
-    expected=("France","Burgund","Pinot Noir","Rotwein") if version==2 else ("","","","")
-    assert old.execute("SELECT name,notes,photo,sharedSlot,country,region,grapes,wineType FROM bottles").fetchone() == ("Historic","note",b"photo",0,*expected)
+    if version<3:
+        old.execute(drop)
+        for statement in creation[1:]:old.execute(statement)
+    expected=("France","Burgund","Pinot Noir","Rotwein") if version>=2 else ("","","","")
+    assert old.execute("SELECT name,notes,photo,sharedSlot,country,region,grapes,wineType,bottleMl,marketLowCents,marketValueCents,marketSource,marketAsOf FROM bottles WHERE name='Historic'").fetchone() == ("Historic","note",b"photo",0,*expected,None,None,None,"","")
+    if version==3:assert old.execute("SELECT count(*) FROM bottles WHERE sharedSlot=1 AND rackKey='b'").fetchone()[0]==2
+    old.execute("UPDATE bottles SET bottleMl=750,marketLowCents=4200,marketValueCents=4500,marketSource='Example',marketAsOf='2026-12-22' WHERE name='Historic'")
+    assert old.execute("SELECT bottleMl,marketLowCents,marketValueCents,marketSource,marketAsOf FROM bottles WHERE name='Historic'").fetchone()==(750,4200,4500,"Example","2026-12-22")
     rejected(lambda:add(old,"a","01",shared=1))
     old.execute("UPDATE bottles SET consumed=1")
     add(old,"a","01",shared=1)
     add(old,"A","01",shared=1)
-print("SQLite: v1/v2 migration, legacy fields, photos and slot rules preserved.")
+print("SQLite: v1/v2/v3 migration, market fields, legacy data, photos and slot rules preserved.")
 
 # Single positions remain unique; consumed records release a position.
 a=add(db,"A","1")

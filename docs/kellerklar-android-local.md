@@ -2,6 +2,12 @@
 
 The Android-only delivery is a separate native Android module in `android/`. It does not require Cellarion's Docker services, a login, a hosting subscription, a network permission or a continuously running service. The original AGPL-3.0 Cellarion fork and the web proof of concept remain intact. The already-tested personal-peak algorithm is ported from `frontend/src/utils/personalPeak.mjs`; the other existing web features must be adapted to local storage rather than assumed to work automatically. This is a new local client, not the Cellarion hosted app or a clone of InVintory.
 
+## 0.5-alpha — free vintage-specific market research
+
+- Wine-Searcher Switzerland/Europe and Google Switzerland open in the user's browser with the exact wine identity, vintage, and (Google) bottle volume. Wine-Searcher may broaden a search; compare the actual vintage and volume before copying any result. No scraping, paid API, or background network access.
+- Enter the lowest offer actually found and an optional manually estimated market value in CHF per bottle, separately from purchase price. Store source and date, and display total known estimated market value and coverage. Quotes are not guaranteed sales values. The new volume field defaults to 750 ml for new intake; old records remain unknown until confirmed. Group prices can be set once for matching bottles.
+- Database v4, JSON v4 and CSV preserve market fields; JSON v1/v2/v3 import remains supported. Existing data has no assumed market values.
+
 ## 0.4-alpha — shared compartments and mixed vintages (22 December 2026)
 
 - Select Grossfach for a named location that accepts multiple physical bottles. Different vintages and different wines can share the exact same rack and compartment. Existing individual slots remain unique; mixing individual and shared location types at an occupied location is blocked.
@@ -43,7 +49,7 @@ Requirements: JDK 17, Gradle 8.9, Android SDK Platform 35 and Build Tools 35.0.0
 
 ```sh
 mkdir -p /tmp/kellerklar-tests
-javac -d /tmp/kellerklar-tests android/app/src/main/java/ch/kellerklar/local/Bottle.java android/app/src/main/java/ch/kellerklar/local/LabelScan.java android/tests/BottleTest.java
+javac -d /tmp/kellerklar-tests android/app/src/main/java/ch/kellerklar/local/Bottle.java android/app/src/main/java/ch/kellerklar/local/LabelScan.java android/app/src/main/java/ch/kellerklar/local/MarketSearch.java android/tests/BottleTest.java
 java -cp /tmp/kellerklar-tests ch.kellerklar.local.BottleTest
 python3 android/tests/test_schema.py
 gradle -p android --no-daemon :app:assembleDebug

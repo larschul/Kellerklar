@@ -11,7 +11,9 @@ public final class Bottle {
     public String producer = "", name = "", rack = "", slot = "", notes = "";
     public String country = "", region = "", grapes = "", wineType = "";
     public Integer vintage, drinkFrom, drinkUntil, peakFrom, peakUntil;
-    public Long priceCents;
+    public Long priceCents, marketLowCents, marketValueCents;
+    public Integer bottleMl;
+    public String marketSource="", marketAsOf="";
     public boolean consumed, sharedSlot;
 
     public static Integer year(String value) {
@@ -58,10 +60,24 @@ public final class Bottle {
     }
 
     /** Additional vintages inherit wine identity and location, not vintage-specific data. */
+    public static Integer volume(String value) {
+        if(value==null||value.trim().isEmpty())return null;
+        if(!value.trim().matches("[0-9]{2,5}"))throw new IllegalArgumentException("Flaschengrösse in ml eingeben.");
+        int ml=Integer.parseInt(value.trim());if(ml<50||ml>30000)throw new IllegalArgumentException("Flaschengrösse 50–30000 ml eingeben.");
+        return ml;
+    }
+    public static String marketDate(String value) {
+        String v=value==null?"":value.trim();
+        if(v.isEmpty())return "";
+        try {
+            if(!v.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}"))throw new IllegalArgumentException();
+            java.time.LocalDate.parse(v);return v;
+        }catch(Exception e){throw new IllegalArgumentException("Preisdatum als JJJJ-MM-TT eingeben.");}
+    }
     public Bottle additionalVintage(Integer year) {
         Bottle b=new Bottle();
         b.name=name;b.producer=producer;b.country=country;b.region=region;b.grapes=grapes;b.wineType=wineType;
-        b.rack=rack;b.slot=slot;b.sharedSlot=sharedSlot;b.vintage=year;
+        b.rack=rack;b.slot=slot;b.sharedSlot=sharedSlot;b.vintage=year;b.bottleMl=bottleMl;
         return b;
     }
 
@@ -70,7 +86,7 @@ public final class Bottle {
         if (!sharedSlot) return java.util.Collections.singletonList(id);
         return java.util.Arrays.asList(normalize(rack),normalize(slot),normalize(name),normalize(producer),
             vintage,normalize(country),normalize(region),normalize(grapes),normalize(wineType),
-            drinkFrom,drinkUntil,peakFrom,peakUntil,priceCents,notes,consumed);
+            drinkFrom,drinkUntil,peakFrom,peakUntil,priceCents,bottleMl,marketLowCents,marketValueCents,marketSource,marketAsOf,notes,consumed);
     }
 
     public void validate() {
@@ -87,8 +103,14 @@ public final class Bottle {
         if ((peakFrom == null) != (peakUntil == null) || peakFrom != null &&
                 (drinkFrom == null || peakFrom > peakUntil || peakFrom < drinkFrom || peakUntil > drinkUntil))
             throw new IllegalArgumentException("Persönliches Fenster muss vollständig innerhalb des Trinkfensters liegen.");
-        if (priceCents != null && (priceCents < 0 || priceCents > 99999999999L))
-            throw new IllegalArgumentException("Ungültiger Preis.");
+        if(bottleMl!=null&&(bottleMl<50||bottleMl>30000))throw new IllegalArgumentException("Ungültige Flaschengrösse.");
+        for(Long price:new Long[]{priceCents,marketLowCents,marketValueCents})
+            if(price!=null&&(price<0||price>99999999999L))throw new IllegalArgumentException("Ungültiger Preis.");
+        marketSource=clean(marketSource,1000);marketAsOf=marketDate(marketAsOf);
+        if(marketLowCents!=null||marketValueCents!=null){
+            if(bottleMl==null)throw new IllegalArgumentException("Für Marktpreise bitte Flaschengrösse angeben.");
+            if(marketSource.isEmpty()||marketAsOf.isEmpty())throw new IllegalArgumentException("Für Marktpreise bitte Quelle und Datum angeben.");
+        }else{marketSource="";marketAsOf="";}
     }
 
     private static String clean(String value, int max) {

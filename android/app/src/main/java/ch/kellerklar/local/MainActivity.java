@@ -172,9 +172,11 @@ public final class MainActivity extends Activity {
     private void home() {
         scanToken++; scanFields=null; sharedBox=null; extraVintageContainer=null; extraVintages.clear(); editing=false; currentBottle=null; pendingPicture=null; draftFields.clear(); draftPhoto().delete(); cameraFile().delete(); base(); bottles=db.list();
         root.addView(label("Kellerklar",30,WINE,true));
-        int active=0, priced=0; long total=0;
-        for(Bottle b:bottles) if(!b.consumed) { active++; if(b.priceCents!=null){priced++;total+=b.priceCents;} }
+        int active=0, priced=0, valued=0; long total=0,marketTotal=0;
+        for(Bottle b:bottles) if(!b.consumed) {active++;if(b.priceCents!=null){priced++;total+=b.priceCents;}
+            if(b.marketValueCents!=null){valued++;marketTotal+=b.marketValueCents;}}
         root.addView(label(active+" Flaschen  ·  "+(priced==0?"Kein Kaufpreis erfasst":"CHF "+Bottle.price(total)+" Kaufpreise ("+priced+")"),14,MUTED,false));
+        if(valued>0)root.addView(label("Geschätzter Marktwert CHF "+Bottle.price(marketTotal)+" ("+valued+" von "+active+" Flaschen)",14,MUTED,true));
         gap(root,12);
         pair(root,button("+ Erfassen",true,()->form(new Bottle())),button("Datensicherung",false,this::backupMenu));
         gap(root,8);
@@ -283,7 +285,11 @@ public final class MainActivity extends Activity {
             String loc=b.rack.isEmpty()?"Noch kein Lagerplatz":b.rack+" / "+b.slot+(b.sharedSlot?" · Grossfach":"");
             card.addView(label(loc,14,MUTED,false));gap(card,5);
             card.addView(label(b.maturity(now)+(b.drinkFrom==null?"":" · "+b.drinkFrom+"–"+b.drinkUntil),14,WINE,true));
+            if(b.bottleMl!=null)card.addView(label(b.bottleMl+" ml",13,MUTED,false));
             if(b.priceCents!=null)card.addView(label("Kaufpreis CHF "+Bottle.price(b.priceCents),13,MUTED,false));
+            if(b.marketLowCents!=null)card.addView(label("Tiefstes gefundenes Angebot: CHF "+Bottle.price(b.marketLowCents)+" / Fl.",13,MUTED,false));
+            if(b.marketValueCents!=null)card.addView(label("Geschätzter Marktwert CHF "+Bottle.price(b.marketValueCents)+" / Fl.",14,WINE,true));
+            if(b.marketLowCents!=null||b.marketValueCents!=null)card.addView(label(b.marketSource+" · "+b.marketAsOf,12,MUTED,false));
             card.setFocusable(true);card.setContentDescription(b.name+", Details bearbeiten");card.setOnClickListener(v->{if(group.size()==1)form(b);else groupDialog(group);});
             list.addView(card,new LinearLayout.LayoutParams(-1,-2));gap(list,8);
         }
@@ -294,15 +300,63 @@ public final class MainActivity extends Activity {
         Bottle b=group.get(0);
         ArrayList<String> actions=new ArrayList<>();
         actions.add("Eine Flasche bearbeiten");
+        actions.add("Marktpreise für alle "+group.size()+" Flaschen");
         if(!b.consumed){actions.add("Eine Flasche entnehmen");actions.add("Weitere Flaschen dieses Weins erfassen");}
         new AlertDialog.Builder(this).setTitle(group.size()+" × "+b.name+" "+str(b.vintage))
             .setItems(actions.toArray(new String[0]),(d,w)->{
                 if(w==0)form(b);
-                else if(w==1)new AlertDialog.Builder(this).setTitle("Eine Flasche entnehmen?")
+                else if(w==1)groupMarketDialog(group);
+                else if(w==2)new AlertDialog.Builder(this).setTitle("Eine Flasche entnehmen?")
                     .setMessage("Eine Flasche wird als getrunken markiert. Die übrigen bleiben im Bestand.")
                     .setNegativeButton("Abbrechen",null).setPositiveButton("Entnehmen",(a,c)->{db.consume(b.id);home();}).show();
                 else form(b.additionalVintage(b.vintage));
             }).setNegativeButton("Schliessen",null).show();
+    }
+    private void openMarketSearch(String name,String producer,Integer vintage,Integer volume,EditText source,EditText date) {
+        try{
+            String identity=MarketSearch.identity(name,producer);
+            if(volume==null)throw new IllegalArgumentException("Bitte zuerst Flaschengrösse in ml eingeben.");
+            new AlertDialog.Builder(this).setTitle(identity+" "+(vintage==null?"NV":vintage))
+                .setItems(new String[]{"Wine-Searcher – Schweiz (CHF)","Google – Schweizer Angebote","Wine-Searcher – Europa (CHF)"},(d,w)->{
+                    String url=w==1?MarketSearch.google(name,producer,vintage,volume):MarketSearch.wineSearcher(name,producer,vintage,w==0);
+                    try{
+                        startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));
+                        if(val(source).trim().isEmpty())source.setText(w==0?"Wine-Searcher CH":w==1?"Google / Händler (bitte präzisieren)":"Wine-Searcher Europa");
+                        if(val(date).trim().isEmpty())date.setText(java.time.LocalDate.now().toString());
+                    }catch(Exception e){error("Kein Browser verfügbar.");}
+                }).setNegativeButton("Abbrechen",null).show();
+        }catch(Exception e){error(e.getMessage());}
+    }
+    private EditText priceDialogField(LinearLayout body,String title,String value,int type) {
+        body.addView(label(title,14,INK,true));EditText e=new EditText(this);e.setSingleLine(true);e.setText(value);e.setInputType(type);
+        body.addView(e,new LinearLayout.LayoutParams(-1,-2));gap(body,5);return e;
+    }
+    private void readMarket(Bottle b,EditText size,EditText low,EditText market,EditText source,EditText date) {
+        b.bottleMl=Bottle.volume(val(size));b.marketLowCents=Bottle.cents(val(low));b.marketValueCents=Bottle.cents(val(market));
+        b.marketSource=val(source);b.marketAsOf=val(date).trim();
+        if((b.marketLowCents!=null||b.marketValueCents!=null)&&b.marketAsOf.isEmpty())b.marketAsOf=java.time.LocalDate.now().toString();
+    }
+    private void groupMarketDialog(List<Bottle> group) {
+        Bottle sample=group.get(0);
+        ScrollView scroll=new ScrollView(this);LinearLayout body=vertical();body.setPadding(dp(20),dp(10),dp(20),dp(10));scroll.addView(body);
+        int number=InputType.TYPE_CLASS_NUMBER,decimal=number|InputType.TYPE_NUMBER_FLAG_DECIMAL;
+        EditText size=priceDialogField(body,"Flaschengrösse (ml)",str(sample.bottleMl),number);
+        EditText low=priceDialogField(body,"Günstigstes gefundenes Angebot (CHF / Fl.)",Bottle.price(sample.marketLowCents),decimal);
+        EditText market=priceDialogField(body,"Geschätzter Marktwert (CHF / Fl.)",Bottle.price(sample.marketValueCents),decimal);
+        EditText source=priceDialogField(body,"Quelle / Händler / URL",sample.marketSource,InputType.TYPE_CLASS_TEXT);
+        EditText date=priceDialogField(body,"Stand (JJJJ-MM-TT, leer = heute)",sample.marketAsOf,InputType.TYPE_CLASS_DATETIME|InputType.TYPE_DATETIME_VARIATION_DATE);
+        addButton(body,"Preise im Web suchen",true,()->{
+            try{openMarketSearch(sample.name,sample.producer,sample.vintage,Bottle.volume(val(size)),source,date);}
+            catch(Exception e){error(e.getMessage());}
+        });
+        body.addView(label("Nur passende Jahrgänge und Flaschengrössen vergleichen. Werte manuell übernehmen; Versand, Steuern und Verfügbarkeit prüfen.",13,MUTED,false));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Marktpreise · "+group.size()+" Flaschen").setView(scroll)
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Speichern",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            try{Bottle result=sample.additionalVintage(sample.vintage);readMarket(result,size,low,market,source,date);
+                db.updateMarket(group,result);dialog.dismiss();home();}
+            catch(Exception e){error(e.getMessage());}
+        }));dialog.show();
     }
     private EditText vintageInput(String hint,String value,int weight,LinearLayout row) {
         EditText e=new EditText(this);e.setSingleLine(true);e.setTextColor(INK);e.setTextSize(16);
@@ -339,6 +393,7 @@ public final class MainActivity extends Activity {
         refreshPhoto();
         EditText name=field(body,"Weinname *",bottle.name,text), producer=field(body,"Produzent",bottle.producer,text),
             vintage=field(body,"Jahrgang (leer bei NV)",str(bottle.vintage),number),
+            size=field(body,"Flaschengrösse (ml, z. B. 750)",bottle.id==0&&bottle.bottleMl==null?"750":str(bottle.bottleMl),number),
             country=field(body,"Land",bottle.country,text), region=field(body,"Region",bottle.region,text),
             grapes=field(body,"Rebsorten (optional)",bottle.grapes,text), wineType=field(body,"Weintyp (z. B. Rotwein)",bottle.wineType,text),
             rack=field(body,"Regal / Lagerbereich",bottle.rack,text), slot=field(body,"Platz / Fach (z. B. A-01)",bottle.slot,text);
@@ -351,7 +406,7 @@ public final class MainActivity extends Activity {
             gap(body,8);extraVintageContainer=vertical();body.addView(extraVintageContainer);
             addVintageButton=button("+ Weiteren Jahrgang erfassen",false,()->addVintageRow("","1"));
             body.addView(addVintageButton,new LinearLayout.LayoutParams(-1,dp(48)));
-            body.addView(label("Weitere Jahrgänge: Jahr und Anzahl. Weinname, Produzent, Herkunft und Grossfach bleiben gleich; Foto, Preis, Trinkfenster und Notizen gelten nur für den ersten Jahrgang.",13,MUTED,false));
+            body.addView(label("Weitere Jahrgänge: Jahr und Anzahl. Weinname, Produzent, Herkunft und Grossfach bleiben gleich; Foto, Preise, Trinkfenster und Notizen gelten nur für den ersten Jahrgang.",13,MUTED,false));
         }
         Runnable updateLocation=()->{
             boolean shared=sharedBox.isChecked();
@@ -361,8 +416,8 @@ public final class MainActivity extends Activity {
         sharedBox.setOnCheckedChangeListener((button,checked)->updateLocation.run());
         updateLocation.run();
         gap(body,12);
-        LinearLayout details=vertical();
-        addButton(body,"Weitere Angaben / Trinkreife",false,()->details.setVisibility(details.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
+        LinearLayout details=vertical();LinearLayout outer=body;
+        addButton(body,"Weitere Angaben / Trinkreife / Kaufpreis",false,()->details.setVisibility(details.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
         body.addView(details);details.setVisibility(bottle.id==0?View.GONE:View.VISIBLE);
         body=details;
         body.addView(label("Trinkreife",20,INK,true));
@@ -386,6 +441,18 @@ public final class MainActivity extends Activity {
         EditText price=field(body,"Kaufpreis pro Flasche (CHF)",Bottle.price(bottle.priceCents),number|InputType.TYPE_NUMBER_FLAG_DECIMAL);
         EditText notes=field(body,"Verkostungsnotizen",bottle.notes,text|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         notes.setMinLines(3); notes.setGravity(android.view.Gravity.TOP);
+        body=outer;LinearLayout pricing=vertical();
+        addButton(body,"Marktwert & Preissuche",false,()->pricing.setVisibility(pricing.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
+        body.addView(pricing);pricing.setVisibility(bottle.marketLowCents!=null||bottle.marketValueCents!=null?View.VISIBLE:View.GONE);
+        EditText marketLow=field(pricing,"Günstigstes gefundenes Angebot (CHF / Fl.)",Bottle.price(bottle.marketLowCents),number|InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        EditText marketValue=field(pricing,"Geschätzter Marktwert (CHF / Fl.)",Bottle.price(bottle.marketValueCents),number|InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        EditText marketSource=field(pricing,"Quelle / Händler / URL",bottle.marketSource,text);
+        EditText marketDate=field(pricing,"Stand (JJJJ-MM-TT, leer = heute)",bottle.marketAsOf,text);
+        addButton(pricing,"Preise im Web suchen",true,()->{
+            try{openMarketSearch(val(name),val(producer),Bottle.year(val(vintage)),Bottle.volume(val(size)),marketSource,marketDate);}
+            catch(Exception e){error(e.getMessage());}
+        });
+        pricing.addView(label("Nur denselben Jahrgang und dieselbe Flaschengrösse vergleichen. Preise im Browser prüfen und manuell übernehmen. Kaufpreis bleibt unverändert.",13,MUTED,false));
         Save save=next->{
             try {
                 Bottle b=new Bottle(); b.id=bottle.id;b.consumed=bottle.consumed;
@@ -394,6 +461,7 @@ public final class MainActivity extends Activity {
                 b.rack=val(rack);b.slot=val(slot);b.sharedSlot=sharedBox.isChecked();b.drinkFrom=Bottle.year(val(from));b.drinkUntil=Bottle.year(val(until));
                 b.peakFrom=Bottle.year(val(peakFrom));b.peakUntil=Bottle.year(val(peakUntil));
                 b.priceCents=Bottle.cents(val(price));b.notes=val(notes);
+                readMarket(b,size,marketLow,marketValue,marketSource,marketDate);
                 int count=quantity==null?1:Bottle.quantity(val(quantity)),total=count;
                 ArrayList<Bottle> batches=new ArrayList<>();ArrayList<Integer> quantities=new ArrayList<>();
                 batches.add(b);quantities.add(count);

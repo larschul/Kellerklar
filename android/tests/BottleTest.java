@@ -66,6 +66,17 @@ public final class BottleTest {
         check(shared.groupKey().equals(same.groupKey()));
         same.slot="";invalid(same::validate);
         check(!shared.additionalVintage(2019).groupKey().equals(shared.groupKey()));
+        check(Bottle.volume("750")==750);check(Bottle.volume("")==null);invalid(()->Bottle.volume("0"));invalid(()->Bottle.volume("75.0"));
+        check(Bottle.marketDate("2026-12-22").equals("2026-12-22"));invalid(()->Bottle.marketDate("2026-02-30"));
+        Bottle pricedBottle=new Bottle();pricedBottle.name="Château d'Armailhac";pricedBottle.marketValueCents=4500L;
+        invalid(pricedBottle::validate);pricedBottle.bottleMl=750;invalid(pricedBottle::validate);
+        pricedBottle.marketSource="Example";pricedBottle.marketAsOf="2026-12-22";pricedBottle.validate();
+        Bottle newVintage=pricedBottle.additionalVintage(2018);check(newVintage.bottleMl==750&&newVintage.marketValueCents==null&&newVintage.marketSource.isEmpty());
+        check(MarketSearch.identity("Château d'Armailhac","Château d'Armailhac").equals("Château d'Armailhac"));
+        check(MarketSearch.identity("Barolo","Domaine").equals("Domaine Barolo"));
+        check(MarketSearch.google("Barolo","Domaine",2018,750).contains("Domaine+Barolo+2018+750+ml"));
+        check(MarketSearch.wineSearcher("Barolo","Domaine",2018,true).equals("https://www.wine-searcher.com/find/domaine+barolo/2018/ch/chf"));
+        check(MarketSearch.wineSearcher("A/B","",2016,false).contains("a%2Fb/2016/europe/chf"));
         System.out.println("Bottle domain checks passed: "+checks);
     }
 }
