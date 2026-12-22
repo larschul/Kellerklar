@@ -9,6 +9,8 @@ import java.util.regex.Pattern;
 public final class Bottle {
     public long id;
     public String producer = "", name = "", rack = "", slot = "", notes = "";
+    public static final String DEFAULT_CELLAR="Mein Keller";
+    public String cellar=DEFAULT_CELLAR;
     public String country = "", region = "", grapes = "", wineType = "";
     public Integer vintage, drinkFrom, drinkUntil, peakFrom, peakUntil;
     public Long priceCents, marketLowCents, marketValueCents;
@@ -77,20 +79,21 @@ public final class Bottle {
     public Bottle additionalVintage(Integer year) {
         Bottle b=new Bottle();
         b.name=name;b.producer=producer;b.country=country;b.region=region;b.grapes=grapes;b.wineType=wineType;
-        b.rack=rack;b.slot=slot;b.sharedSlot=sharedSlot;b.vintage=year;b.bottleMl=bottleMl;
+        b.cellar=cellar;b.rack=rack;b.slot=slot;b.sharedSlot=sharedSlot;b.vintage=year;b.bottleMl=bottleMl;
         return b;
     }
 
     /** Physical bottles remain independent; identical contents of a shared bin can be listed together. */
     public java.util.List<Object> groupKey() {
         if (!sharedSlot) return java.util.Collections.singletonList(id);
-        return java.util.Arrays.asList(normalize(rack),normalize(slot),normalize(name),normalize(producer),
+        return java.util.Arrays.asList(normalize(cellar),normalize(rack),normalize(slot),normalize(name),normalize(producer),
             vintage,normalize(country),normalize(region),normalize(grapes),normalize(wineType),
             drinkFrom,drinkUntil,peakFrom,peakUntil,priceCents,bottleMl,marketLowCents,marketValueCents,marketSource,marketAsOf,notes,consumed);
     }
 
     public void validate() {
-        producer = clean(producer, 250); name = clean(name, 250);
+        producer = clean(producer, 250); name = clean(name, 250);cellar=clean(cellar,120);
+        if(cellar.isEmpty())throw new IllegalArgumentException("Bitte einen Kellernamen eingeben.");
         country = clean(country, 120); region = clean(region, 180); grapes = clean(grapes, 250); wineType = clean(wineType, 80);
         rack = clean(rack, 120); slot = clean(slot, 120); notes = clean(notes, 10000);
         if (name.isEmpty()) throw new IllegalArgumentException("Bitte einen Weinnamen eingeben.");
@@ -130,7 +133,7 @@ public final class Bottle {
         return filter >= 2 && filter < MATURITY_FILTERS.length && state.equals(MATURITY_FILTERS[filter]);
     }
     public boolean matchesSearch(String query) {
-        String all = normalize(name+" "+producer+" "+(vintage==null?"NV":vintage)+" "+country+" "+region+" "+grapes+" "+wineType+" "+rack+" "+slot);
+        String all = normalize(name+" "+producer+" "+(vintage==null?"NV":vintage)+" "+country+" "+region+" "+grapes+" "+wineType+" "+cellar+" "+rack+" "+slot);
         for(String word:normalize(query).split("\\s+")) if(!all.contains(word)) return false;
         return true;
     }

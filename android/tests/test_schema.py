@@ -8,7 +8,7 @@ source = pathlib.Path(__file__).resolve().parents[1] / "app/src/main/java/ch/kel
 statements = re.findall(r'db.execSQL\("([^"]+)"\)', source.read_text())
 creation = [x for x in statements if x.startswith("CREATE ")]
 migration = [x for x in statements if x.startswith("ALTER TABLE")]
-drop = next(x for x in statements if x.startswith("DROP INDEX"))
+drops = [x for x in statements if x.startswith("DROP ")]
 db = sqlite3.connect(":memory:")
 for statement in creation:
     db.execute(statement)
@@ -27,41 +27,41 @@ def rejected(fn):
     raise AssertionError("Location conflict accepted")
 
 # Migration from each previous schema; preserve original metadata, image, and occupied slot.
-for version in (1,2,3):
-    old = sqlite3.connect(":memory:")
-    legacy_create = re.sub(r", (bottleMl|marketLowCents|marketValueCents) INTEGER|, (marketSource|marketAsOf) TEXT NOT NULL DEFAULT ''", "", creation[0])
+for version in (1,2,3,4):
+    old=sqlite3.connect(":memory:")
+    legacy_create=re.sub(r", cellar TEXT NOT NULL DEFAULT 'Mein Keller', cellarKey TEXT NOT NULL DEFAULT 'mein keller'","",creation[0])
+    if version<4:
+        legacy_create=re.sub(r", (bottleMl|marketLowCents|marketValueCents) INTEGER|, (marketSource|marketAsOf) TEXT NOT NULL DEFAULT ''","",legacy_create)
     if version<3:
-        legacy_create = re.sub(r", sharedSlot INTEGER NOT NULL DEFAULT 0 CHECK\(sharedSlot IN \(0,1\)\)", "", legacy_create)
+        legacy_create=re.sub(r", sharedSlot INTEGER NOT NULL DEFAULT 0 CHECK\(sharedSlot IN \(0,1\)\)","",legacy_create)
     if version==1:
-        legacy_create = re.sub(r", (country|region|grapes|wineType) TEXT NOT NULL DEFAULT ''", "", legacy_create)
+        legacy_create=re.sub(r", (country|region|grapes|wineType) TEXT NOT NULL DEFAULT ''","",legacy_create)
     old.execute(legacy_create)
     if version<3:
         old.execute("CREATE UNIQUE INDEX unique_active_slot ON bottles(rackKey,slotKey) WHERE consumed=0 AND rackKey<>'' AND slotKey<>''")
     else:
-        for statement in creation[1:]: old.execute(statement)
-    old.execute("INSERT INTO bottles(producer,name,rack,slot,rackKey,slotKey,notes,photo) VALUES('Domaine','Historic','A','01','a','01','note',?)", (b"photo",))
-    if version>=2:
-        old.execute("UPDATE bottles SET country='France',region='Burgund',grapes='Pinot Noir',wineType='Rotwein'")
-    if version==3:
-        add(old,"B","Box",shared=1,vintage=2021)
-        add(old,"B","Box",shared=1,vintage=2022)
+        for statement in creation[1:]:
+            old.execute(statement.replace("cellarKey,","").replace("cellarKey=NEW.cellarKey AND ",""))
+    old.execute("INSERT INTO bottles(producer,name,rack,slot,rackKey,slotKey,notes,photo) VALUES('Domaine','Historic','A','01','a','01','note',?)",(b"photo",))
+    if version>=2:old.execute("UPDATE bottles SET country='France',region='Burgund',grapes='Pinot Noir',wineType='Rotwein'")
+    if version>=3:
+        add(old,"B","Box",shared=1,vintage=2021);add(old,"B","Box",shared=1,vintage=2022)
+    if version==4:
+        old.execute("UPDATE bottles SET bottleMl=750,marketLowCents=4200,marketValueCents=4500,marketSource='Example',marketAsOf='2026-12-22' WHERE name='Historic'")
     for statement in migration:
-        is_market=any(" "+field+" " in statement for field in ("bottleMl","marketLowCents","marketValueCents","marketSource","marketAsOf"))
-        if is_market or (version<3 and " sharedSlot " in statement) or version==1:
+        field=statement.split(" ADD COLUMN ")[1].split()[0]
+        if field in ("cellar","cellarKey") or (version<4 and field in ("bottleMl","marketLowCents","marketValueCents","marketSource","marketAsOf")) or (version<3 and field=="sharedSlot") or (version==1 and field in ("country","region","grapes","wineType")):
             old.execute(statement)
-    if version<3:
-        old.execute(drop)
-        for statement in creation[1:]:old.execute(statement)
-    expected=("France","Burgund","Pinot Noir","Rotwein") if version>=2 else ("","","","")
-    assert old.execute("SELECT name,notes,photo,sharedSlot,country,region,grapes,wineType,bottleMl,marketLowCents,marketValueCents,marketSource,marketAsOf FROM bottles WHERE name='Historic'").fetchone() == ("Historic","note",b"photo",0,*expected,None,None,None,"","")
-    if version==3:assert old.execute("SELECT count(*) FROM bottles WHERE sharedSlot=1 AND rackKey='b'").fetchone()[0]==2
-    old.execute("UPDATE bottles SET bottleMl=750,marketLowCents=4200,marketValueCents=4500,marketSource='Example',marketAsOf='2026-12-22' WHERE name='Historic'")
-    assert old.execute("SELECT bottleMl,marketLowCents,marketValueCents,marketSource,marketAsOf FROM bottles WHERE name='Historic'").fetchone()==(750,4200,4500,"Example","2026-12-22")
+    for statement in drops:old.execute(statement)
+    for statement in creation[1:]:old.execute(statement)
+    geo=("France","Burgund","Pinot Noir","Rotwein") if version>=2 else ("","","","")
+    market=(750,4200,4500,"Example","2026-12-22") if version==4 else (None,None,None,"","")
+    assert old.execute("SELECT name,notes,photo,sharedSlot,country,region,grapes,wineType,bottleMl,marketLowCents,marketValueCents,marketSource,marketAsOf,cellar,cellarKey FROM bottles WHERE name='Historic'").fetchone()==("Historic","note",b"photo",0,*geo,*market,"Mein Keller","mein keller")
+    if version>=3:assert old.execute("SELECT count(*) FROM bottles WHERE sharedSlot=1 AND rackKey='b'").fetchone()[0]==2
     rejected(lambda:add(old,"a","01",shared=1))
     old.execute("UPDATE bottles SET consumed=1")
-    add(old,"a","01",shared=1)
-    add(old,"A","01",shared=1)
-print("SQLite: v1/v2/v3 migration, market fields, legacy data, photos and slot rules preserved.")
+    add(old,"a","01",shared=1);add(old,"A","01",shared=1)
+print("SQLite: v1–v4 migration preserves market fields, photos, storage rules and sets default cellar.")
 
 # Single positions remain unique; consumed records release a position.
 a=add(db,"A","1")
@@ -102,3 +102,16 @@ except sqlite3.IntegrityError:
     pass
 assert db.execute("SELECT count(*) FROM bottles").fetchone()[0]==before
 print("SQLite: shared bins, mixed vintages/wines, conflict guards, individual consumption and rollback passed.")
+
+
+# Identical rack/slot names in distinct cellars do not conflict.
+def add_cellar(conn,cellar,rack,slot,shared=0):
+    return conn.execute("INSERT INTO bottles(producer,name,rack,slot,rackKey,slotKey,notes,cellar,cellarKey,sharedSlot) VALUES(?,?,?,?,?,?,?,?,?,?)",
+      ("","Wine",rack,slot,rack.lower(),slot.lower(),"",cellar,cellar.strip().lower(),shared)).lastrowid
+add_cellar(db,"Other cellar","A","1")
+rejected(lambda:add_cellar(db,"other cellar","a","1"))
+c=add_cellar(db,"Third cellar","B","Box",1)
+add_cellar(db,"third cellar","b","box",1)
+rejected(lambda:add_cellar(db,"THIRD CELLAR","B","Box",0))
+rejected(lambda:db.execute("UPDATE bottles SET cellar='Mein Keller',cellarKey='mein keller',rack='A',slot='1',rackKey='a',slotKey='1' WHERE id=?",(c,)))
+print("SQLite: cellar-scoped location uniqueness, shared compartment and moving conflicts passed.")

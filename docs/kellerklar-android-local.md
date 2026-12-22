@@ -2,6 +2,13 @@
 
 The Android-only delivery is a separate native Android module in `android/`. It does not require Cellarion's Docker services, a login, a hosting subscription, a network permission or a continuously running service. The original AGPL-3.0 Cellarion fork and the web proof of concept remain intact. The already-tested personal-peak algorithm is ported from `frontend/src/utils/personalPeak.mjs`; the other existing web features must be adapted to local storage rather than assumed to work automatically. This is a new local client, not the Cellarion hosted app or a clone of InVintory.
 
+## 0.6-alpha — separate cellars and research exchange
+
+- Each bottle belongs to a named cellar. Location uniqueness is scoped to cellar + rack + slot, so the same position name can coexist in different cellars. Select one cellar or all; save-and-continue keeps the cellar. Older data migrates to "Mein Keller". Database/JSON v5, CSV includes cellar.
+- ChatGPT research: choose up to 12 wine/vintage/volume identities, copy or share the prompt, then paste the structured JSON reply. The prompt includes wine identity only, not locations or inventory counts. Stable identity hashes separate vintages and volumes. A result must have prices and a source URL/date; verify every offer and intentionally select each proposal before applying. Only matching active bottles in current cellar scope are updated, atomically. No automatic external API or web scraping; prices supplied by the research assistant are not independently verified by Kellerklar.
+- The permanent release certificate is SHA-256 CA:60:BA:9F:C4:2D:2F:9B:9F:32:C4:6B:75:F5:90:D8:C6:FE:1C:F0:E7:49:89:C0:52:01:7F:DE:A5:4C:FF:B9. The encrypted PKCS12 key must remain private; the owner keeps the passphrase separately. Debug CI artifacts are NOT the final installation files. Local signing: java -jar apksigner.jar sign --ks <private-keystore> --ks-key-alias kellerklar --ks-pass file:<private-passfile> --key-pass file:<private-passfile> --out <release.apk> <debug.apk>; verify using apksigner verify --verbose --print-certs. The old debug-signed app requires backup/reinstall once; future packages must use the same certificate. Never push passwords or private keys.
+- Device acceptance: restore v3–v5 JSON, compare counts/photos; add same rack/slot in two independent cellars; confirm switch and filtering; verify research import with current IDs, user-selected proposals only; check re-export. In-place updates still need a device test.
+
 ## 0.5-alpha — free vintage-specific market research
 
 - Wine-Searcher Switzerland/Europe and Google Switzerland open in the user's browser with the exact wine identity, vintage, and (Google) bottle volume. Wine-Searcher may broaden a search; compare the actual vintage and volume before copying any result. No scraping, paid API, or background network access.
@@ -49,7 +56,7 @@ Requirements: JDK 17, Gradle 8.9, Android SDK Platform 35 and Build Tools 35.0.0
 
 ```sh
 mkdir -p /tmp/kellerklar-tests
-javac -d /tmp/kellerklar-tests android/app/src/main/java/ch/kellerklar/local/Bottle.java android/app/src/main/java/ch/kellerklar/local/LabelScan.java android/app/src/main/java/ch/kellerklar/local/MarketSearch.java android/tests/BottleTest.java
+javac -d /tmp/kellerklar-tests android/app/src/main/java/ch/kellerklar/local/Bottle.java android/app/src/main/java/ch/kellerklar/local/LabelScan.java android/app/src/main/java/ch/kellerklar/local/MarketSearch.java android/app/src/main/java/ch/kellerklar/local/ResearchKey.java android/tests/BottleTest.java
 java -cp /tmp/kellerklar-tests ch.kellerklar.local.BottleTest
 python3 android/tests/test_schema.py
 gradle -p android --no-daemon :app:assembleDebug

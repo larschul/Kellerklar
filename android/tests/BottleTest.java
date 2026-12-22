@@ -77,6 +77,14 @@ public final class BottleTest {
         check(MarketSearch.google("Barolo","Domaine",2018,750).contains("Domaine+Barolo+2018+750+ml"));
         check(MarketSearch.wineSearcher("Barolo","Domaine",2018,true).equals("https://www.wine-searcher.com/find/domaine+barolo/2018/ch/chf"));
         check(MarketSearch.wineSearcher("A/B","",2016,false).contains("a%2Fb/2016/europe/chf"));
+        Bottle cellarA=new Bottle();cellarA.name="Wine";cellarA.producer="Domaine";cellarA.vintage=2016;cellarA.bottleMl=750;
+        cellarA.rack="A";cellarA.slot="1";cellarA.sharedSlot=true;cellarA.cellar="Home";cellarA.validate();
+        Bottle cellarB=cellarA.additionalVintage(2016);cellarB.cellar="Office";cellarB.validate();
+        check(!cellarA.groupKey().equals(cellarB.groupKey()));check(ResearchKey.id(cellarA).equals(ResearchKey.id(cellarB)));
+        cellarB.vintage=2018;check(!ResearchKey.id(cellarA).equals(ResearchKey.id(cellarB)));
+        cellarB.vintage=2016;cellarB.bottleMl=1500;check(!ResearchKey.id(cellarA).equals(ResearchKey.id(cellarB)));
+        check(cellarA.matchesSearch("home"));check(cellarA.additionalVintage(2020).cellar.equals("Home"));
+        cellarB.cellar="";invalid(cellarB::validate);
         System.out.println("Bottle domain checks passed: "+checks);
     }
 }

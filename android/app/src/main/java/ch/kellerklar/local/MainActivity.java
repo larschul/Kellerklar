@@ -59,6 +59,7 @@ public final class MainActivity extends Activity {
     private File draftPhoto(){return new File(getCacheDir(),"draft.jpg");}
     private File cameraFile(){return new File(getCacheDir(),CameraFileProvider.NAME);}
     private String query="";
+    private String selectedCellar=null;
     private List<Bottle> bottles=new ArrayList<>();
     private int visibleLimit=80;
     private final String[] filterNames={"Land","Region","Weintyp","Rebsorten","Regal","Jahrgang","Fach / Platz"};
@@ -80,7 +81,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         db=new CellarDb(this);
         if(state!=null) {
-            history=state.getBoolean("history"); query=state.getString("query","");
+            history=state.getBoolean("history"); query=state.getString("query","");selectedCellar=state.getString("selectedCellar");
             String[] saved=state.getStringArray("filters");
             if(saved!=null&&saved.length==filters.length)filters=saved;
             maturityFilter=state.getInt("maturityFilter"); sortOrder=state.getInt("sortOrder");
@@ -108,7 +109,7 @@ public final class MainActivity extends Activity {
         } else home();
     }
     @Override public void onSaveInstanceState(Bundle out) {
-        out.putBoolean("history",history); out.putString("query",query);
+        out.putBoolean("history",history); out.putString("query",query);out.putString("selectedCellar",selectedCellar);
         out.putStringArray("filters",filters); out.putInt("maturityFilter",maturityFilter); out.putInt("sortOrder",sortOrder);
         out.putBoolean("editing",editing);
         if(editing&&currentBottle!=null){
@@ -173,12 +174,17 @@ public final class MainActivity extends Activity {
         scanToken++; scanFields=null; sharedBox=null; extraVintageContainer=null; extraVintages.clear(); editing=false; currentBottle=null; pendingPicture=null; draftFields.clear(); draftPhoto().delete(); cameraFile().delete(); base(); bottles=db.list();
         root.addView(label("Kellerklar",30,WINE,true));
         int active=0, priced=0, valued=0; long total=0,marketTotal=0;
-        for(Bottle b:bottles) if(!b.consumed) {active++;if(b.priceCents!=null){priced++;total+=b.priceCents;}
+        for(Bottle b:bottles) if(!b.consumed&&inCellar(b)) {active++;if(b.priceCents!=null){priced++;total+=b.priceCents;}
             if(b.marketValueCents!=null){valued++;marketTotal+=b.marketValueCents;}}
         root.addView(label(active+" Flaschen  ·  "+(priced==0?"Kein Kaufpreis erfasst":"CHF "+Bottle.price(total)+" Kaufpreise ("+priced+")"),14,MUTED,false));
         if(valued>0)root.addView(label("Geschätzter Marktwert CHF "+Bottle.price(marketTotal)+" ("+valued+" von "+active+" Flaschen)",14,MUTED,true));
         gap(root,12);
-        pair(root,button("+ Erfassen",true,()->form(new Bottle())),button("Datensicherung",false,this::backupMenu));
+        pair(root,button("+ Erfassen",true,()->{
+            Bottle b=new Bottle();if(selectedCellar!=null)b.cellar=selectedCellar;form(b);
+        }),button("Datensicherung",false,this::backupMenu));
+        gap(root,8);
+        pair(root,button(selectedCellar==null?"Alle Keller":"Keller: "+selectedCellar,false,this::cellarMenu),
+            button("Preisrecherche",false,this::researchMenu));
         gap(root,8);
         pair(root,button("Bestand",!history,()->{history=false;home();}),button("Getrunken",history,()->{history=true;home();}));
         search=new EditText(this); search.setSingleLine(true); search.setHint("Wein, Produzent, Herkunft, Jahr suchen");
@@ -194,6 +200,97 @@ public final class MainActivity extends Activity {
             public void afterTextChanged(Editable e){}
         });
         root.setFocusableInTouchMode(true); root.requestFocus();
+    }
+    private boolean inCellar(Bottle b){return Bottle.matchesValue(b.cellar,selectedCellar);}
+    private TreeSet<String> cellarNames(){
+        TreeSet<String> names=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for(Bottle b:db.list())names.add(b.cellar);
+        if(names.isEmpty())names.add(Bottle.DEFAULT_CELLAR);
+        return names;
+    }
+    private void cellarMenu(){
+        ArrayList<String> names=new ArrayList<>(cellarNames());ArrayList<String> display=new ArrayList<>();display.add("Alle Keller");
+        for(String name:names){
+            int n=0;for(Bottle b:bottles)if(!b.consumed&&Bottle.matchesValue(b.cellar,name))n++;
+            display.add(name+" · "+n+" Fl.");
+        }
+        display.add("+ Neuen Keller erfassen");
+        new AlertDialog.Builder(this).setTitle("Keller wählen").setItems(display.toArray(new String[0]),(d,w)->{
+            if(w==display.size()-1){
+                Bottle b=new Bottle();b.cellar="";form(b);return;
+            }
+            selectedCellar=w==0?null:names.get(w-1);query="";Arrays.fill(filters,null);maturityFilter=0;home();
+        }).setNegativeButton("Abbrechen",null).show();
+    }
+    private void researchMenu(){
+        new AlertDialog.Builder(this).setTitle("ChatGPT-Sammelrecherche")
+            .setItems(new String[]{"Fehlende Preise recherchieren (bis 12 Weine)","Auch bestehende Preise recherchieren (bis 12 Weine)","Vorschlags-JSON einfügen"},(d,w)->{
+                if(w==2)importResearch();else exportResearch(w==0);
+            }).setNegativeButton("Schliessen",null).show();
+    }
+    private void exportResearch(boolean missing){
+        try{
+            LinkedHashMap<String,List<Bottle>> groups=PriceResearch.groups(db.list(),selectedCellar,missing);
+            if(groups.isEmpty()){error("Keine passenden Weine mit erfasster Flaschengrösse. Ergänze gegebenenfalls die Flaschengrösse oder wähle bestehende Preise.");return;}
+            ArrayList<String> ids=new ArrayList<>(groups.keySet());String[] labels=new String[ids.size()];boolean[] chosen=new boolean[ids.size()];
+            for(int i=0;i<ids.size();i++){
+                Bottle b=groups.get(ids.get(i)).get(0);labels[i]=b.name+" · "+(b.vintage==null?"NV":b.vintage)+" · "+b.bottleMl+" ml";chosen[i]=i<12;
+            }
+            AlertDialog select=new AlertDialog.Builder(this).setTitle("Max. 12 Weine auswählen")
+                .setMultiChoiceItems(labels,chosen,(d,i,on)->chosen[i]=on)
+                .setNegativeButton("Abbrechen",null).setPositiveButton("Recherche vorbereiten",null).create();
+            select.setOnShowListener(d->select.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                try{
+                    LinkedHashMap<String,List<Bottle>> picked=new LinkedHashMap<>();
+                    for(int i=0;i<ids.size();i++)if(chosen[i])picked.put(ids.get(i),groups.get(ids.get(i)));
+                    if(picked.isEmpty()||picked.size()>12){error("Bitte 1 bis 12 Weine auswählen.");return;}
+                    String prompt=PriceResearch.prompt(picked,12);
+                    ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Kellerklar Recherche",prompt));
+                    select.dismiss();
+                    new AlertDialog.Builder(this).setTitle("Rechercheauftrag kopiert")
+                        .setMessage("Füge den Auftrag in ChatGPT ein. Kopiere die JSON-Antwort und öffne in Kellerklar Preisrecherche → Vorschlags-JSON einfügen. Der Auftrag enthält nur Weindaten, keine Lagerorte, Preise oder Besitzmengen.")
+                        .setNegativeButton("Schliessen",null).setPositiveButton("Teilen",(dd,ww)->{
+                            Intent share=new Intent(Intent.ACTION_SEND);share.setType("text/plain");share.putExtra(Intent.EXTRA_TEXT,prompt);
+                            startActivity(Intent.createChooser(share,"Rechercheauftrag teilen"));
+                        }).show();
+                }catch(Exception e){error(e.getMessage());}
+            }));select.show();
+        }catch(Exception e){error(e.getMessage());}
+    }
+    private void importResearch(){
+        EditText input=new EditText(this);input.setMinLines(5);input.setHint("JSON-Antwort von ChatGPT einfügen");input.setGravity(android.view.Gravity.TOP);
+        input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        android.content.ClipboardManager clip=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+        if(clip!=null&&clip.hasPrimaryClip()){
+            ClipData data=clip.getPrimaryClip();if(data!=null&&data.getItemCount()>0){CharSequence c=data.getItemAt(0).getText();if(c!=null&&c.length()<150000&&c.toString().contains("kellerklar-price-research"))input.setText(c);}
+        }
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Preisvorschläge importieren").setView(input)
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Prüfen",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            try{
+                List<PriceResearch.Proposal> proposals=PriceResearch.parse(val(input),PriceResearch.groups(db.list(),selectedCellar,false));
+                if(proposals.isEmpty()){error("Keine passenden, belegten Preisvorschläge gefunden. Prüfe den ausgewählten Keller und die Flaschengrösse.");return;}
+                dialog.dismiss();reviewResearch(proposals);
+            }catch(Exception e){error(e.getMessage());}
+        }));dialog.show();
+    }
+    private void reviewResearch(List<PriceResearch.Proposal> proposals){
+        String[] labels=new String[proposals.size()];boolean[] selected=new boolean[proposals.size()];
+        for(int i=0;i<labels.length;i++){
+            PriceResearch.Proposal p=proposals.get(i);boolean previous=p.group.stream().anyMatch(b->b.marketLowCents!=null||b.marketValueCents!=null);
+            labels[i]=p.title()+(previous?"\nAchtung: bisherige Marktpreise werden ersetzt.":"");
+        }
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Belege prüfen und Vorschläge auswählen")
+            .setMultiChoiceItems(labels,selected,(d,i,on)->selected[i]=on)
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Ausgewählte übernehmen",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            try{
+                ArrayList<List<Bottle>> groups=new ArrayList<>();ArrayList<Bottle> values=new ArrayList<>();int count=0;
+                for(int i=0;i<selected.length;i++)if(selected[i]){PriceResearch.Proposal p=proposals.get(i);groups.add(p.group);values.add(p.value);count+=p.group.size();}
+                if(groups.isEmpty()){error("Bitte mindestens einen Vorschlag auswählen.");return;}
+                db.updateMarkets(groups,values);dialog.dismiss();home();Toast.makeText(this,count+" Flaschen aktualisiert",Toast.LENGTH_LONG).show();
+            }catch(Exception e){error(e.getMessage());}
+        }));dialog.show();
     }
     private String filterValue(Bottle b,int i) {
         switch(i) {
@@ -227,7 +324,7 @@ public final class MainActivity extends Activity {
         ArrayList<List<String>> values=new ArrayList<>();
         for(int i=0;i<filters.length;i++) {
             TreeSet<String> available=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-            for(Bottle b:bottles)if(b.consumed==history)available.add(filterValue(b,i));
+            for(Bottle b:bottles)if(b.consumed==history&&inCellar(b))available.add(filterValue(b,i));
             if(filters[i]!=null)available.add(filters[i]);
             List<String> data=new ArrayList<>();data.add(null);data.addAll(available);
             ArrayList<String> display=new ArrayList<>();
@@ -255,7 +352,7 @@ public final class MainActivity extends Activity {
         list.removeAllViews(); int now=Calendar.getInstance().get(Calendar.YEAR);
         List<Bottle> matches=new ArrayList<>();
         for(Bottle b:bottles) {
-            if(b.consumed!=history||!b.matchesSearch(query)||(!history&&!b.matchesMaturity(maturityFilter,now)))continue;
+            if(b.consumed!=history||!inCellar(b)||!b.matchesSearch(query)||(!history&&!b.matchesMaturity(maturityFilter,now)))continue;
             boolean ok=true;
             for(int i=0;i<filters.length;i++) if(!Bottle.matchesValue(filterValue(b,i),filters[i])){ok=false;break;}
             if(ok)matches.add(b);
@@ -282,7 +379,7 @@ public final class MainActivity extends Activity {
             String origin=b.country+(b.country.isEmpty()||b.region.isEmpty()?"":" · ")+b.region;
             if(!origin.isEmpty())card.addView(label(origin,14,MUTED,false));
             if(!b.wineType.isEmpty()||!b.grapes.isEmpty())card.addView(label(b.wineType+(b.wineType.isEmpty()||b.grapes.isEmpty()?"":" · ")+b.grapes,13,MUTED,false));
-            String loc=b.rack.isEmpty()?"Noch kein Lagerplatz":b.rack+" / "+b.slot+(b.sharedSlot?" · Grossfach":"");
+            String loc=b.cellar+" · "+(b.rack.isEmpty()?"Noch kein Lagerplatz":b.rack+" / "+b.slot+(b.sharedSlot?" · Grossfach":""));
             card.addView(label(loc,14,MUTED,false));gap(card,5);
             card.addView(label(b.maturity(now)+(b.drinkFrom==null?"":" · "+b.drinkFrom+"–"+b.drinkUntil),14,WINE,true));
             if(b.bottleMl!=null)card.addView(label(b.bottleMl+" ml",13,MUTED,false));
@@ -396,8 +493,13 @@ public final class MainActivity extends Activity {
             size=field(body,"Flaschengrösse (ml, z. B. 750)",bottle.id==0&&bottle.bottleMl==null?"750":str(bottle.bottleMl),number),
             country=field(body,"Land",bottle.country,text), region=field(body,"Region",bottle.region,text),
             grapes=field(body,"Rebsorten (optional)",bottle.grapes,text), wineType=field(body,"Weintyp (z. B. Rotwein)",bottle.wineType,text),
+            cellar=field(body,"Keller (Name, z. B. Privatkeller)",bottle.cellar,text),
             rack=field(body,"Regal / Lagerbereich",bottle.rack,text), slot=field(body,"Platz / Fach (z. B. A-01)",bottle.slot,text);
         scanFields=new EditText[]{name,producer,vintage,country,region};
+        addButton(body,"Bestehenden Keller auswählen",false,()->{
+            ArrayList<String> choices=new ArrayList<>(cellarNames());
+            new AlertDialog.Builder(this).setTitle("Keller auswählen").setItems(choices.toArray(new String[0]),(d,w)->cellar.setText(choices.get(w))).setNegativeButton("Abbrechen",null).show();
+        });
         gap(body,8);
         sharedBox=new CheckBox(this);sharedBox.setText("Grossfach – mehrere Flaschen am gleichen Platz");sharedBox.setTextColor(INK);sharedBox.setChecked(bottle.sharedSlot);
         body.addView(sharedBox);TextView storageHint=label("",13,MUTED,false);body.addView(storageHint);
@@ -458,7 +560,7 @@ public final class MainActivity extends Activity {
                 Bottle b=new Bottle(); b.id=bottle.id;b.consumed=bottle.consumed;
                 b.name=val(name);b.producer=val(producer);b.vintage=Bottle.year(val(vintage));
                 b.country=val(country);b.region=val(region);b.grapes=val(grapes);b.wineType=val(wineType);
-                b.rack=val(rack);b.slot=val(slot);b.sharedSlot=sharedBox.isChecked();b.drinkFrom=Bottle.year(val(from));b.drinkUntil=Bottle.year(val(until));
+                b.cellar=val(cellar);b.rack=val(rack);b.slot=val(slot);b.sharedSlot=sharedBox.isChecked();b.drinkFrom=Bottle.year(val(from));b.drinkUntil=Bottle.year(val(until));
                 b.peakFrom=Bottle.year(val(peakFrom));b.peakUntil=Bottle.year(val(peakUntil));
                 b.priceCents=Bottle.cents(val(price));b.notes=val(notes);
                 readMarket(b,size,marketLow,marketValue,marketSource,marketDate);
@@ -477,12 +579,12 @@ public final class MainActivity extends Activity {
                 Toast.makeText(this,total==1?"Flasche gespeichert":total+" Flaschen gespeichert",Toast.LENGTH_SHORT).show();
                 ((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);
                 if(next){
-                    Bottle fresh=new Bottle();
+                    Bottle fresh=new Bottle();fresh.cellar=b.cellar;
                     try {if(!b.rack.isEmpty()&&!b.slot.isEmpty()){
                         fresh.slot=b.storageSlot(count);fresh.rack=b.rack;fresh.sharedSlot=b.sharedSlot;
                     }}catch(IllegalArgumentException ignored){}
                     form(fresh);
-                }else{history=b.consumed;query="";Arrays.fill(filters,null);maturityFilter=0;home();}
+                }else{history=b.consumed;query="";if(selectedCellar!=null)selectedCellar=b.cellar;Arrays.fill(filters,null);maturityFilter=0;home();}
             } catch(SQLiteConstraintException e){error("Ein Einzelplatz ist belegt oder das Fach wird bereits mit einem anderen Platztyp genutzt. Keine Flasche wurde gespeichert.");}
               catch(Exception e){error(e.getMessage());}
         };
@@ -611,7 +713,7 @@ public final class MainActivity extends Activity {
             }catch(Exception e){message=(request==IMPORT?"Wiederherstellung fehlgeschlagen. Alter Bestand bleibt erhalten. ":"Export fehlgeschlagen. Die Zieldatei kann unvollständig sein. ")+e.getMessage();}
             final String result=message;final boolean success=ok;
             runOnUiThread(()->{if(isFinishing()||isDestroyed())return;progress.dismiss();
-                if(success){if(request==IMPORT){history=false;query="";Arrays.fill(filters,null);maturityFilter=0;home();}Toast.makeText(this,result,Toast.LENGTH_LONG).show();}
+                if(success){if(request==IMPORT){history=false;query="";selectedCellar=null;Arrays.fill(filters,null);maturityFilter=0;home();}Toast.makeText(this,result,Toast.LENGTH_LONG).show();}
                 else error(result);
             });
         }).start();
