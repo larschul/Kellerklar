@@ -2,14 +2,23 @@
 
 The Android-only delivery is a separate native Android module in `android/`. It does not require Cellarion's Docker services, a login, a hosting subscription, a network permission or a continuously running service. The original AGPL-3.0 Cellarion fork and the web proof of concept remain intact. The already-tested personal-peak algorithm is ported from `frontend/src/utils/personalPeak.mjs`; the other existing web features must be adapted to local storage rather than assumed to work automatically. This is a new local client, not the Cellarion hosted app or a clone of InVintory.
 
-## Initial alpha
+## 0.2-alpha — archive intake (22 December 2026)
+
+- Enter one or up to 200 identical physical bottles at once; numbered slots increment while preserving leading zeroes. The entire batch is rolled back on any occupied slot. One chosen label photo applies to each bottle in the batch.
+- Camera capture through an app-private temporary URI with restricted grants, or system photo picker. No camera/network permission required. Check the camera integration on the Xiaomi; OCR is not implemented. The chosen image is compressed and attached only upon saving.
+- Core inputs first, optional tasting/drinking-window details expandable; save and continue with suggested next slot.
+- Stream the v1 JSON backup (including photos) row-by-row and restore transactionally without the former 24 MB collection limit. CSV is a separate readable archive without photos, not a full restore format. Backups are plaintext. No database schema change.
+- Build is not device acceptance. Before real intake: use three dummy bottles, confirm group slot collision rollback, take/pick photo, restart app, export JSON to Documents, confirm restore and photo, export CSV. Then remove dummy records and export real inventory in regular dated backups. Do not uninstall/clear storage until a verified export and restore path are available.
+- Permanent signing still pending; CI debug keys are ephemeral. Export a verified backup before any version transition; do not attempt a destructive reinstall if an update is rejected. No production data should be trusted solely to this alpha.
+
+## Initial alpha (0.1 history)
 
 - One record per physical bottle (NV or vintage); manual input; search and consumption archive.
 - Optional named rack and single slot; duplicate occupied slots are rejected case-insensitively; consuming a bottle frees its slot.
 - Manually entered drinking window; optional preference-based subdivision (not a maturity prediction).
 - Private tasting notes and CHF purchase price; summed known acquisition prices, not resale valuation.
-- Photo attachment from Android's document picker after saving a bottle. JPEG compressed and stored locally, no external uploads. Direct camera capture, automatic OCR and label matching are not yet part of this version.
-- Explicit JSON full backup/restore (including images, test limit 24 MB); restore replaces all records in one transaction. There is no automatic sync. Backups are plaintext. Save them outside the app and verify the restore with dummy data first.
+- Photo attachment from Android's document picker after saving a bottle. JPEG compressed and stored locally, no external uploads. Direct camera capture was absent in 0.1; OCR and label matching remain unimplemented.
+- Explicit JSON full backup/restore (including images, former 0.1 limit 24 MB); restore replaces all records in one transaction. There is no automatic sync. Backups are plaintext. Save them outside the app and verify the restore with dummy data first.
 
 Storage uses SQLite in app-private storage. OS automatic backup is deliberately disabled. Uninstall or Clear storage deletes the database. No real collection data should be entrusted to this alpha until install, backup/restore and a signed in-place update are proven on an Android device. Export before every alpha update. Debug APKs from ephemeral CI runners can have different signing keys and cannot reliably update each other. A private permanent signing key, a safe key backup and a tested migration strategy are required before beta. Never commit keystores or passwords to the public repository.
 
@@ -44,3 +53,4 @@ APK: `android/app/build/outputs/apk/debug/app-debug.apk`. A successful build alo
 5. Collection value estimates with source/date and manual override; richer tasting notes/import.
 
 The Android module is licensed under the repository's AGPL-3.0 license. It uses Android framework APIs and no online service by default.
+

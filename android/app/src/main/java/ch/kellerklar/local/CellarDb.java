@@ -8,7 +8,11 @@ import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 import android.util.Base64;
 import android.graphics.BitmapFactory;
-import org.json.JSONArray;
+import android.util.JsonReader;
+import android.util.JsonToken;
+import java.io.Reader;
+import java.io.Writer;
+import java.util.HashSet;
 import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
@@ -37,12 +41,32 @@ final class CellarDb extends SQLiteOpenHelper {
         v.put("consumed", b.consumed ? 1 : 0);
         return v;
     }
-    long save(Bottle b) {
-        ContentValues v = values(b);
+    long saveBatch(Bottle b, int quantity, byte[] picture) {
+        if (quantity < 1 || quantity > 200 || (b.id != 0 && quantity != 1))
+            throw new IllegalArgumentException("Ungültige Anzahl.");
+        b.validate();
+        String first = b.slot;
+        Bottle.batchSlot(first, quantity-1);
         SQLiteDatabase db = getWritableDatabase();
-        if (b.id == 0) return db.insertOrThrow("bottles", null, v);
-        if (db.update("bottles", v, "id=?", new String[]{Long.toString(b.id)}) != 1) throw new IllegalStateException("Flasche nicht gefunden.");
-        return b.id;
+        db.beginTransaction();
+        try {
+            long firstId=0;
+            for (int i=0; i<quantity; i++) {
+                b.slot=Bottle.batchSlot(first,i);
+                ContentValues v=values(b);
+                if(picture!=null) v.put("photo",picture);
+                long id;
+                if (b.id==0) id=db.insertOrThrow("bottles",null,v);
+                else {
+                    if(db.update("bottles",v,"id=?",new String[]{Long.toString(b.id)})!=1)
+                        throw new IllegalStateException("Flasche nicht gefunden.");
+                    id=b.id;
+                }
+                if(i==0) firstId=id;
+            }
+            db.setTransactionSuccessful();
+            return firstId;
+        } finally { b.slot=first; db.endTransaction(); }
     }
     void consume(long id) {
         ContentValues v = new ContentValues(); v.put("consumed", 1);
@@ -80,15 +104,31 @@ final class CellarDb extends SQLiteOpenHelper {
         }
         return result;
     }
-    JSONObject exportBackup() throws Exception {
-        JSONArray rows=new JSONArray();
+    // Preserve the v1 JSON structure without keeping the photos in RAM.
+    void exportBackup(Writer out) throws Exception {
+        out.write("{\"format\":\"kellerklar-local\",\"version\":1,\"bottles\":[");
+        boolean first=true;
         for(Bottle b:list()) {
             ContentValues v=values(b); JSONObject row=new JSONObject();
             for(String f:FIELDS) row.put(f,v.get(f)==null?JSONObject.NULL:v.get(f));
             byte[] p=photo(b.id); if(p!=null) row.put("photo",Base64.encodeToString(p,Base64.NO_WRAP));
-            rows.put(row);
+            if(!first) out.write(",");
+            out.write(row.toString()); first=false;
         }
-        return new JSONObject().put("format","kellerklar-local").put("version",1).put("bottles",rows);
+        out.write("]}");
+    }
+    private static String csv(String value) {
+        String s=value==null?"":value;
+        if(!s.isEmpty() && "=+-@\t\r".indexOf(s.charAt(0))>=0) s="'"+s;
+        return "\""+s.replace("\"","\"\"")+"\"";
+    }
+    void exportCsv(Writer out) throws Exception {
+        out.write("\ufeffProduzent;Wein;Jahrgang;Regal;Platz;Status;Preis CHF;Trinkfenster von;Trinkfenster bis;Persönliches Fenster von;Persönliches Fenster bis;Notizen\r\n");
+        for(Bottle b:list()) {
+            String[] fields={b.producer,b.name,b.vintage==null?"":b.vintage.toString(),b.rack,b.slot,b.consumed?"Getrunken":"Bestand",Bottle.price(b.priceCents),
+                b.drinkFrom==null?"":b.drinkFrom.toString(),b.drinkUntil==null?"":b.drinkUntil.toString(),b.peakFrom==null?"":b.peakFrom.toString(),b.peakUntil==null?"":b.peakUntil.toString(),b.notes};
+            for(int i=0;i<fields.length;i++){if(i!=0)out.write(";");out.write(csv(fields[i]));} out.write("\r\n");
+        }
     }
     private static Integer optYear(JSONObject o,String k) throws Exception {
         if(o.isNull(k)) return null;
@@ -110,28 +150,57 @@ final class CellarDb extends SQLiteOpenHelper {
         if(!state.equals("0")&&!state.equals("1")) throw new IllegalArgumentException("Ungültiger Flaschenstatus.");
         b.consumed=state.equals("1"); b.validate(); return b;
     }
-    // All-or-nothing replacement; malformed backup or slot conflict rolls back.
-    void restoreBackup(JSONObject data) throws Exception {
-        if(!"kellerklar-local".equals(data.getString("format")) || data.getInt("version")!=1)
-            throw new IllegalArgumentException("Kein unterstütztes Kellerklar-Backup.");
-        JSONArray rows=data.getJSONArray("bottles");
+    // All-or-nothing replacement. Read one row at a time; validate even if
+    // the format/version keys appear after the array in an older backup.
+    int restoreBackup(Reader source) throws Exception {
         SQLiteDatabase db=getWritableDatabase(); db.beginTransaction();
-        try {
+        try (JsonReader data=new JsonReader(source)) {
             db.delete("bottles",null,null);
-            for(int i=0;i<rows.length();i++) {
-                JSONObject row=rows.getJSONObject(i); ContentValues v=values(fromJson(row));
-                if(!row.isNull("photo")) {
-                    byte[] p=Base64.decode(row.getString("photo"),Base64.DEFAULT);
-                    if(p.length>500000 || p.length<1) throw new IllegalArgumentException("Ungültiges Foto im Backup.");
-                    BitmapFactory.Options bounds=new BitmapFactory.Options(); bounds.inJustDecodeBounds=true;
-                    BitmapFactory.decodeByteArray(p,0,p.length,bounds);
-                    if(bounds.outWidth<1 || bounds.outWidth>1600 || bounds.outHeight<1 || bounds.outHeight>1600)
-                        throw new IllegalArgumentException("Ungültige Fotoabmessungen im Backup.");
-                    v.put("photo",p);
+            String format=null; int version=-1,count=0; boolean rowsSeen=false;
+            HashSet<String> keys=new HashSet<>();
+            data.beginObject();
+            while(data.hasNext()){
+                String key=data.nextName();
+                if(!keys.add(key)) throw new IllegalArgumentException("Doppeltes Backup-Feld.");
+                switch(key){
+                case "format": format=data.nextString(); break;
+                case "version": version=data.nextInt(); break;
+                case "bottles":
+                    data.beginArray(); rowsSeen=true;
+                    while(data.hasNext()){
+                        JSONObject row=new JSONObject();
+                        data.beginObject();
+                        while(data.hasNext()){
+                            String k=data.nextName();
+                            if(row.has(k)) throw new IllegalArgumentException("Doppeltes Flaschenfeld.");
+                            if(data.peek()==JsonToken.NULL){data.nextNull();row.put(k,JSONObject.NULL);}
+                            else if(data.peek()==JsonToken.STRING||data.peek()==JsonToken.NUMBER) row.put(k,data.nextString());
+                            else throw new IllegalArgumentException("Ungültiges Flaschenfeld.");
+                        }
+                        data.endObject();
+                        for(String f:FIELDS) if(!row.has(f)) throw new IllegalArgumentException("Fehlendes Flaschenfeld: "+f);
+                        ContentValues v=values(fromJson(row));
+                        if(!row.isNull("photo")){
+                            String encoded=row.getString("photo");
+                            if(encoded.length()>670000) throw new IllegalArgumentException("Ungültiges Foto im Backup.");
+                            byte[] p=Base64.decode(encoded,Base64.DEFAULT);
+                            if(p.length>500000||p.length<1) throw new IllegalArgumentException("Ungültiges Foto im Backup.");
+                            BitmapFactory.Options bounds=new BitmapFactory.Options(); bounds.inJustDecodeBounds=true;
+                            BitmapFactory.decodeByteArray(p,0,p.length,bounds);
+                            if(bounds.outWidth<1||bounds.outWidth>1600||bounds.outHeight<1||bounds.outHeight>1600)
+                                throw new IllegalArgumentException("Ungültige Fotoabmessungen im Backup.");
+                            v.put("photo",p);
+                        }
+                        db.insertOrThrow("bottles",null,v); count++;
+                    }
+                    data.endArray(); break;
+                default: data.skipValue();
                 }
-                db.insertOrThrow("bottles",null,v);
             }
-            db.setTransactionSuccessful();
-        } finally { db.endTransaction(); }
+            data.endObject();
+            if(data.peek()!=JsonToken.END_DOCUMENT||!rowsSeen||!"kellerklar-local".equals(format)||version!=1)
+                throw new IllegalArgumentException("Kein unterstütztes oder vollständiges Kellerklar-Backup.");
+            db.setTransactionSuccessful(); return count;
+        } finally {db.endTransaction();}
     }
 }

@@ -37,3 +37,14 @@ except sqlite3.IntegrityError:
     pass
 assert db.execute("SELECT count(*) FROM bottles").fetchone()[0] == 4
 print("SQLite: slot uniqueness, slot release, empty locations and transactional rollback passed.")
+
+
+# Entire group insertion rolls back if a later slot is already occupied.
+try:
+    with db:
+        add("A", "2")
+        add("a", "1")
+except sqlite3.IntegrityError:
+    pass
+assert db.execute("SELECT count(*) FROM bottles WHERE rackKey='a' AND slotKey='2'").fetchone()[0] == 0
+print("SQLite: group insert rolls back on collision.")

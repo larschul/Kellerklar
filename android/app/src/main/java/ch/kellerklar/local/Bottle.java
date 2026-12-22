@@ -3,6 +3,8 @@ package ch.kellerklar.local;
 
 import java.math.BigDecimal;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public final class Bottle {
     public long id;
@@ -29,6 +31,25 @@ public final class Bottle {
 
     public static String price(Long cents) {
         return cents == null ? "" : String.format(Locale.ROOT, "%d.%02d", cents / 100, cents % 100);
+    }
+
+    public static int quantity(String value) {
+        if (value == null || !value.trim().matches("[0-9]{1,3}"))
+            throw new IllegalArgumentException("Anzahl zwischen 1 und 200 eingeben.");
+        int n = Integer.parseInt(value.trim());
+        if (n < 1 || n > 200) throw new IllegalArgumentException("Anzahl zwischen 1 und 200 eingeben.");
+        return n;
+    }
+
+    // The first slot is kept exactly. Increment only its trailing digits.
+    public static String batchSlot(String first, int offset) {
+        String slot = first.trim();
+        if (offset == 0 || slot.isEmpty()) return slot;
+        Matcher m = Pattern.compile("^(.*?)([0-9]{1,9})$").matcher(slot);
+        if (!m.matches() || (!m.group(1).isEmpty() && Character.isDigit(m.group(1).charAt(m.group(1).length()-1))))
+            throw new IllegalArgumentException("Für mehrere Flaschen entweder Regal und Platz leer lassen oder einen nummerierten Startplatz eingeben (z. B. A-01).");
+        long number = Long.parseLong(m.group(2)) + offset;
+        return m.group(1) + String.format(Locale.ROOT, "%0"+m.group(2).length()+"d", number);
     }
 
     public void validate() {
@@ -72,3 +93,4 @@ public final class Bottle {
         return "Trinkbereit";
     }
 }
+

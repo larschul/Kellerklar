@@ -13,6 +13,15 @@ public final class BottleTest {
         check(Bottle.cents("39,90")==3990);check(Bottle.cents("0")==0);check(Bottle.cents("")==null);
         invalid(()->Bottle.cents("-1"));invalid(()->Bottle.cents("1,999"));invalid(()->Bottle.cents("1e3"));
         check(Bottle.price(999L).equals("9.99"));
+        check(Bottle.quantity("1")==1);check(Bottle.quantity("200")==200);
+        invalid(()->Bottle.quantity("0"));invalid(()->Bottle.quantity("201"));invalid(()->Bottle.quantity("2.0"));
+        check(Bottle.batchSlot("A-01",5).equals("A-06"));
+        check(Bottle.batchSlot("A-99",1).equals("A-100"));
+        check(Bottle.batchSlot("001",1).equals("002"));
+        check(Bottle.batchSlot("",12).equals(""));
+        check(Bottle.batchSlot("Z",0).equals("Z"));
+        invalid(()->Bottle.batchSlot("Z",1));
+        invalid(()->Bottle.batchSlot("A-1234567890",1));
         Bottle b=new Bottle();invalid(b::validate);b.name=" Pinot ";b.rack="A";invalid(b::validate);
         b.slot="1";b.validate();check(b.name.equals("Pinot"));check(Bottle.normalize("  A ").equals("a"));
         check(b.maturity(2026).equals("Trinkfenster offen"));
@@ -31,3 +40,4 @@ public final class BottleTest {
         System.out.println("Bottle domain checks passed: "+checks);
     }
 }
+
