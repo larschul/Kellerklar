@@ -9,6 +9,7 @@ import java.util.regex.Pattern;
 public final class Bottle {
     public long id;
     public String producer = "", name = "", rack = "", slot = "", notes = "";
+    public String country = "", region = "", grapes = "", wineType = "";
     public Integer vintage, drinkFrom, drinkUntil, peakFrom, peakUntil;
     public Long priceCents;
     public boolean consumed;
@@ -54,6 +55,7 @@ public final class Bottle {
 
     public void validate() {
         producer = clean(producer, 250); name = clean(name, 250);
+        country = clean(country, 120); region = clean(region, 180); grapes = clean(grapes, 250); wineType = clean(wineType, 80);
         rack = clean(rack, 120); slot = clean(slot, 120); notes = clean(notes, 10000);
         if (name.isEmpty()) throw new IllegalArgumentException("Bitte einen Weinnamen eingeben.");
         if (rack.isEmpty() != slot.isEmpty()) throw new IllegalArgumentException("Regal und Flaschenplatz gemeinsam angeben oder beide leer lassen.");
@@ -74,7 +76,26 @@ public final class Bottle {
         return v;
     }
 
-    static String normalize(String s) { return s.trim().toLowerCase(Locale.ROOT); }
+    static String normalize(String s) { return s == null ? "" : s.trim().toLowerCase(Locale.ROOT); }
+
+    public static final String[] MATURITY_FILTERS = {"Alle", "Jetzt trinkbereit", "Persönliches Trinkfenster", "Noch lagern", "Trinkfenster überschritten", "Trinkfenster offen"};
+    public boolean matchesMaturity(int filter, int year) {
+        if (filter == 0) return true;
+        if (consumed) return false;
+        String state = maturity(year);
+        if (filter == 1) return state.equals("Trinkbereit") || state.equals("Persönliches Trinkfenster");
+        return filter >= 2 && filter < MATURITY_FILTERS.length && state.equals(MATURITY_FILTERS[filter]);
+    }
+    public boolean matchesSearch(String query) {
+        String all = normalize(name+" "+producer+" "+(vintage==null?"NV":vintage)+" "+country+" "+region+" "+grapes+" "+wineType+" "+rack+" "+slot);
+        for(String word:normalize(query).split("\\s+")) if(!all.contains(word)) return false;
+        return true;
+    }
+
+    /** A null filter means all; an empty value is explicitly unknown. */
+    public static boolean matchesValue(String actual, String filter) {
+        return filter == null || normalize(actual).equals(normalize(filter));
+    }
 
     // Port of frontend/src/utils/personalPeak.mjs, not a maturity forecast.
     public static int[] suggest(int from, int until, int preference) {
@@ -93,4 +114,5 @@ public final class Bottle {
         return "Trinkbereit";
     }
 }
+
 

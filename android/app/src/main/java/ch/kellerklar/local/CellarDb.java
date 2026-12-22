@@ -18,21 +18,29 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class CellarDb extends SQLiteOpenHelper {
-    static final String[] FIELDS = {"producer","name","vintage","rack","slot","drinkFrom","drinkUntil","peakFrom","peakUntil","priceCents","notes","consumed"};
-    CellarDb(Context context) { super(context, "kellerklar.db", null, 1); }
+    static final String[] LEGACY_FIELDS = {"producer","name","vintage","rack","slot","drinkFrom","drinkUntil","peakFrom","peakUntil","priceCents","notes","consumed"};
+    static final String[] EXTRA_FIELDS = {"country","region","grapes","wineType"};
+    static final String[] FIELDS = {"producer","name","vintage","rack","slot","drinkFrom","drinkUntil","peakFrom","peakUntil","priceCents","notes","consumed","country","region","grapes","wineType"};
+    CellarDb(Context context) { super(context, "kellerklar.db", null, 2); }
 
     @Override public void onCreate(SQLiteDatabase db) {
-        db.execSQL("CREATE TABLE bottles (id INTEGER PRIMARY KEY, producer TEXT NOT NULL, name TEXT NOT NULL, vintage INTEGER, rack TEXT NOT NULL, slot TEXT NOT NULL, rackKey TEXT NOT NULL, slotKey TEXT NOT NULL, drinkFrom INTEGER, drinkUntil INTEGER, peakFrom INTEGER, peakUntil INTEGER, priceCents INTEGER, notes TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0 CHECK(consumed IN (0,1)), photo BLOB)");
+        db.execSQL("CREATE TABLE bottles (id INTEGER PRIMARY KEY, producer TEXT NOT NULL, name TEXT NOT NULL, vintage INTEGER, rack TEXT NOT NULL, slot TEXT NOT NULL, rackKey TEXT NOT NULL, slotKey TEXT NOT NULL, drinkFrom INTEGER, drinkUntil INTEGER, peakFrom INTEGER, peakUntil INTEGER, priceCents INTEGER, notes TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0 CHECK(consumed IN (0,1)), photo BLOB, country TEXT NOT NULL DEFAULT '', region TEXT NOT NULL DEFAULT '', grapes TEXT NOT NULL DEFAULT '', wineType TEXT NOT NULL DEFAULT '')");
         db.execSQL("CREATE UNIQUE INDEX unique_active_slot ON bottles(rackKey,slotKey) WHERE consumed=0 AND rackKey<>'' AND slotKey<>''");
     }
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        throw new IllegalStateException("Missing migration; data not deleted.");
+        if (oldVersion == 1 && newVersion == 2) {
+            db.execSQL("ALTER TABLE bottles ADD COLUMN country TEXT NOT NULL DEFAULT ''");
+            db.execSQL("ALTER TABLE bottles ADD COLUMN region TEXT NOT NULL DEFAULT ''");
+            db.execSQL("ALTER TABLE bottles ADD COLUMN grapes TEXT NOT NULL DEFAULT ''");
+            db.execSQL("ALTER TABLE bottles ADD COLUMN wineType TEXT NOT NULL DEFAULT ''");
+        } else throw new IllegalStateException("Missing migration; data not deleted.");
     }
 
     private static ContentValues values(Bottle b) {
         b.validate();
         ContentValues v = new ContentValues();
         v.put("producer", b.producer); v.put("name", b.name); v.put("vintage", b.vintage);
+        v.put("country", b.country); v.put("region", b.region); v.put("grapes", b.grapes); v.put("wineType", b.wineType);
         v.put("rack", b.rack); v.put("slot", b.slot);
         v.put("rackKey", Bottle.normalize(b.rack)); v.put("slotKey", Bottle.normalize(b.slot));
         v.put("drinkFrom", b.drinkFrom); v.put("drinkUntil", b.drinkUntil);
@@ -88,6 +96,7 @@ final class CellarDb extends SQLiteOpenHelper {
     private static Bottle read(Cursor c) {
         Bottle b = new Bottle();
         b.id=c.getLong(col(c,"id")); b.name=string(c,"name"); b.producer=string(c,"producer");
+        b.country=string(c,"country"); b.region=string(c,"region"); b.grapes=string(c,"grapes"); b.wineType=string(c,"wineType");
         b.vintage=integer(c,"vintage"); b.rack=string(c,"rack"); b.slot=string(c,"slot");
         b.drinkFrom=integer(c,"drinkFrom"); b.drinkUntil=integer(c,"drinkUntil");
         b.peakFrom=integer(c,"peakFrom"); b.peakUntil=integer(c,"peakUntil");
@@ -104,9 +113,9 @@ final class CellarDb extends SQLiteOpenHelper {
         }
         return result;
     }
-    // Preserve the v1 JSON structure without keeping the photos in RAM.
+    // Version 2 extends the streaming JSON format with geography and wine metadata.
     void exportBackup(Writer out) throws Exception {
-        out.write("{\"format\":\"kellerklar-local\",\"version\":1,\"bottles\":[");
+        out.write("{\"format\":\"kellerklar-local\",\"version\":2,\"bottles\":[");
         boolean first=true;
         for(Bottle b:list()) {
             ContentValues v=values(b); JSONObject row=new JSONObject();
@@ -123,9 +132,9 @@ final class CellarDb extends SQLiteOpenHelper {
         return "\""+s.replace("\"","\"\"")+"\"";
     }
     void exportCsv(Writer out) throws Exception {
-        out.write("\ufeffProduzent;Wein;Jahrgang;Regal;Platz;Status;Preis CHF;Trinkfenster von;Trinkfenster bis;Persönliches Fenster von;Persönliches Fenster bis;Notizen\r\n");
+        out.write("\ufeffProduzent;Wein;Jahrgang;Land;Region;Rebsorten;Weintyp;Regal;Platz;Status;Preis CHF;Trinkfenster von;Trinkfenster bis;Persönliches Fenster von;Persönliches Fenster bis;Notizen\r\n");
         for(Bottle b:list()) {
-            String[] fields={b.producer,b.name,b.vintage==null?"":b.vintage.toString(),b.rack,b.slot,b.consumed?"Getrunken":"Bestand",Bottle.price(b.priceCents),
+            String[] fields={b.producer,b.name,b.vintage==null?"":b.vintage.toString(),b.country,b.region,b.grapes,b.wineType,b.rack,b.slot,b.consumed?"Getrunken":"Bestand",Bottle.price(b.priceCents),
                 b.drinkFrom==null?"":b.drinkFrom.toString(),b.drinkUntil==null?"":b.drinkUntil.toString(),b.peakFrom==null?"":b.peakFrom.toString(),b.peakUntil==null?"":b.peakUntil.toString(),b.notes};
             for(int i=0;i<fields.length;i++){if(i!=0)out.write(";");out.write(csv(fields[i]));} out.write("\r\n");
         }
@@ -137,6 +146,7 @@ final class CellarDb extends SQLiteOpenHelper {
     private static Bottle fromJson(JSONObject o) throws Exception {
         Bottle b=new Bottle();
         b.name=o.getString("name"); b.producer=o.getString("producer"); b.vintage=optYear(o,"vintage");
+        b.country=o.optString("country",""); b.region=o.optString("region",""); b.grapes=o.optString("grapes",""); b.wineType=o.optString("wineType","");
         b.rack=o.getString("rack"); b.slot=o.getString("slot");
         b.drinkFrom=optYear(o,"drinkFrom"); b.drinkUntil=optYear(o,"drinkUntil");
         b.peakFrom=optYear(o,"peakFrom"); b.peakUntil=optYear(o,"peakUntil");
@@ -156,7 +166,7 @@ final class CellarDb extends SQLiteOpenHelper {
         SQLiteDatabase db=getWritableDatabase(); db.beginTransaction();
         try (JsonReader data=new JsonReader(source)) {
             db.delete("bottles",null,null);
-            String format=null; int version=-1,count=0; boolean rowsSeen=false;
+            String format=null; int version=-1,count=0; boolean rowsSeen=false, missingExtra=false;
             HashSet<String> keys=new HashSet<>();
             data.beginObject();
             while(data.hasNext()){
@@ -178,7 +188,8 @@ final class CellarDb extends SQLiteOpenHelper {
                             else throw new IllegalArgumentException("Ungültiges Flaschenfeld.");
                         }
                         data.endObject();
-                        for(String f:FIELDS) if(!row.has(f)) throw new IllegalArgumentException("Fehlendes Flaschenfeld: "+f);
+                        for(String f:LEGACY_FIELDS) if(!row.has(f)) throw new IllegalArgumentException("Fehlendes Flaschenfeld: "+f);
+                        for(String f:EXTRA_FIELDS) if(!row.has(f)||row.isNull(f)) missingExtra=true;
                         ContentValues v=values(fromJson(row));
                         if(!row.isNull("photo")){
                             String encoded=row.getString("photo");
@@ -198,9 +209,10 @@ final class CellarDb extends SQLiteOpenHelper {
                 }
             }
             data.endObject();
-            if(data.peek()!=JsonToken.END_DOCUMENT||!rowsSeen||!"kellerklar-local".equals(format)||version!=1)
+            if(data.peek()!=JsonToken.END_DOCUMENT||!rowsSeen||!"kellerklar-local".equals(format)||(version!=1&&version!=2)||(version==2&&missingExtra))
                 throw new IllegalArgumentException("Kein unterstütztes oder vollständiges Kellerklar-Backup.");
             db.setTransactionSuccessful(); return count;
         } finally {db.endTransaction();}
     }
 }
+

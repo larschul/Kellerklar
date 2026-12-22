@@ -29,7 +29,23 @@ public final class BottleTest {
         check(b.maturity(2023).equals("Noch lagern"));check(b.maturity(2031).equals("Trinkfenster überschritten"));
         b.peakFrom=2026;b.peakUntil=2028;b.validate();check(b.maturity(2027).equals("Persönliches Trinkfenster"));
         check(b.maturity(2024).equals("Trinkbereit"));b.peakUntil=2031;invalid(b::validate);
-        b.consumed=true;check(b.maturity(2027).equals("Getrunken"));
+        b.peakUntil=2028;
+        b.country="  Frankreich ";b.region=" Burgund ";b.wineType="Rotwein";b.grapes="Pinot Noir";b.validate();
+        check(b.country.equals("Frankreich")&&b.region.equals("Burgund"));
+        check(b.matchesSearch("burgund pinot"));check(b.matchesSearch(" FRANKREICH Rotwein "));check(!b.matchesSearch("Bordeaux"));
+        check(Bottle.matchesValue(b.country,"frankreich"));check(!Bottle.matchesValue(b.country,""));check(Bottle.matchesValue(b.country,null));
+        check(b.matchesMaturity(1,2027));check(b.matchesMaturity(2,2027));check(b.matchesMaturity(1,2024));check(!b.matchesMaturity(2,2024));
+        check(b.matchesMaturity(3,2023));check(b.matchesMaturity(4,2031));check(!b.matchesMaturity(1,2031));
+        Bottle unknown=new Bottle();check(unknown.matchesMaturity(5,2026));check(!unknown.matchesMaturity(1,2026));
+        b.consumed=true;check(b.maturity(2027).equals("Getrunken"));check(!b.matchesMaturity(1,2027));
+        LabelScan scan=new LabelScan("Domaine Exemple\nBourgogne\n2021\nFrance",2026);
+        check(scan.year.equals("2021"));check(scan.region.equals("Burgund"));check(scan.country.equals("Frankreich"));check(scan.lines.size()==4);
+        scan=new LabelScan("Since 1950\n2022\nSwitzerland\nLuzern",2026);
+        check(scan.year.equals("2022"));check(scan.country.equals("Schweiz"));check(scan.region.equals("Luzern"));
+        scan=new LabelScan("2021\n2022\nFrance Italy",2026);
+        check(scan.year.isEmpty()&&scan.country.isEmpty());
+        scan=new LabelScan("francesca\n2077",2026);
+        check(scan.year.isEmpty()&&scan.country.isEmpty());
         invalid(()->Bottle.suggest(2026,2025,0));invalid(()->Bottle.suggest(2025,2026,3));
         for(int a=1900;a<=2200;a++) for(int z=a;z<=2200;z++) for(int p=0;p<3;p++) {
             int[] r=Bottle.suggest(a,z,p);
@@ -40,4 +56,5 @@ public final class BottleTest {
         System.out.println("Bottle domain checks passed: "+checks);
     }
 }
+
 

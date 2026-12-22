@@ -2,6 +2,13 @@
 
 The Android-only delivery is a separate native Android module in `android/`. It does not require Cellarion's Docker services, a login, a hosting subscription, a network permission or a continuously running service. The original AGPL-3.0 Cellarion fork and the web proof of concept remain intact. The already-tested personal-peak algorithm is ported from `frontend/src/utils/personalPeak.mjs`; the other existing web features must be adapted to local storage rather than assumed to work automatically. This is a new local client, not the Cellarion hosted app or a clone of InVintory.
 
+## 0.3-alpha — geography, label OCR and filters (22 December 2026)
+
+- Country, wine region, grapes and wine type are optional local fields. Database v2 migrates v1 without deleting records or photos; JSON v2 exports all new fields, imports v1 with those fields empty. CSV includes them.
+- Filter by country, region, wine type, grape selection, rack, year and drinking-window status; combine filters with search and sort by drinking-window end, vintage, provenance, producer or name. "Jetzt trinkbereit" includes the personal window; unknown windows are not guessed.
+- Scan a photographed or selected label with bundled on-device Latin-script ML Kit OCR. Review text lines for wine name and producer; confirm suggestions for a unique plausible vintage and recognized explicit country/region. These are limited heuristics, not a wine registry or research service. Photos do not need to be uploaded. No automatic maturity forecast.
+- Test offline photo recognition with frontal labels under good light, verify review choices and test v1 restore and v2 backup/export on the intended device before using real data. Debug signing compatibility remains unproven; export and verify backups before switching versions.
+
 ## 0.2-alpha — archive intake (22 December 2026)
 
 - Enter one or up to 200 identical physical bottles at once; numbered slots increment while preserving leading zeroes. The entire batch is rolled back on any occupied slot. One chosen label photo applies to each bottle in the batch.
@@ -28,7 +35,7 @@ Requirements: JDK 17, Gradle 8.9, Android SDK Platform 35 and Build Tools 35.0.0
 
 ```sh
 mkdir -p /tmp/kellerklar-tests
-javac -d /tmp/kellerklar-tests android/app/src/main/java/ch/kellerklar/local/Bottle.java android/tests/BottleTest.java
+javac -d /tmp/kellerklar-tests android/app/src/main/java/ch/kellerklar/local/Bottle.java android/app/src/main/java/ch/kellerklar/local/LabelScan.java android/tests/BottleTest.java
 java -cp /tmp/kellerklar-tests ch.kellerklar.local.BottleTest
 python3 android/tests/test_schema.py
 gradle -p android --no-daemon :app:assembleDebug
@@ -53,4 +60,5 @@ APK: `android/app/build/outputs/apk/debug/app-debug.apk`. A successful build alo
 5. Collection value estimates with source/date and manual override; richer tasting notes/import.
 
 The Android module is licensed under the repository's AGPL-3.0 license. It uses Android framework APIs and no online service by default.
+
 
