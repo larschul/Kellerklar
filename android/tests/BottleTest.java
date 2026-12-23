@@ -48,6 +48,11 @@ public final class BottleTest {
         check(scan.year.isEmpty()&&scan.country.isEmpty());
         scan=new LabelScan("francesca\n2077",2026);
         check(scan.year.isEmpty()&&scan.country.isEmpty());
+        scan=new LabelScan("Domaine Exemple\nPinot Noir\n2021\n75 cl\nVin Rouge",2026);
+        check(scan.bottleMl.equals("750"));check(scan.grapes.equals("Pinot Noir"));check(scan.wineType.equals("Rotwein"));
+        Bottle known=new Bottle();known.name="Pinot Noir";known.producer="Domaine Exemple";known.vintage=2021;
+        check(scan.localCandidates(java.util.Arrays.asList(known)).size()==1);
+        check(new LabelScan("0,75 l\n150 cl",2026).bottleMl.isEmpty());
         invalid(()->Bottle.suggest(2026,2025,0));invalid(()->Bottle.suggest(2025,2026,3));
         for(int a=1900;a<=2200;a++) for(int z=a;z<=2200;z++) for(int p=0;p<3;p++) {
             int[] r=Bottle.suggest(a,z,p);

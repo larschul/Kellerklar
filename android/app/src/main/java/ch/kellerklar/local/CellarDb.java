@@ -21,11 +21,11 @@ final class CellarDb extends SQLiteOpenHelper {
     static final String[] LEGACY_FIELDS = {"producer","name","vintage","rack","slot","drinkFrom","drinkUntil","peakFrom","peakUntil","priceCents","notes","consumed"};
     static final String[] EXTRA_FIELDS = {"country","region","grapes","wineType"};
     static final String[] MARKET_FIELDS={"bottleMl","marketLowCents","marketValueCents","marketSource","marketAsOf"};
-    static final String[] FIELDS = {"producer","name","vintage","rack","slot","drinkFrom","drinkUntil","peakFrom","peakUntil","priceCents","notes","consumed","country","region","grapes","wineType","sharedSlot","bottleMl","marketLowCents","marketValueCents","marketSource","marketAsOf","cellar","criticReviews"};
-    CellarDb(Context context) { super(context, "kellerklar.db", null, 6); }
+    static final String[] FIELDS = {"producer","name","vintage","rack","slot","drinkFrom","drinkUntil","peakFrom","peakUntil","priceCents","notes","consumed","country","region","grapes","wineType","sharedSlot","bottleMl","marketLowCents","marketValueCents","marketSource","marketAsOf","cellar","criticReviews","wineSource"};
+    CellarDb(Context context) { super(context, "kellerklar.db", null, 7); }
 
     @Override public void onCreate(SQLiteDatabase db) {
-        db.execSQL("CREATE TABLE bottles (id INTEGER PRIMARY KEY, producer TEXT NOT NULL, name TEXT NOT NULL, vintage INTEGER, rack TEXT NOT NULL, slot TEXT NOT NULL, rackKey TEXT NOT NULL, slotKey TEXT NOT NULL, drinkFrom INTEGER, drinkUntil INTEGER, peakFrom INTEGER, peakUntil INTEGER, priceCents INTEGER, notes TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0 CHECK(consumed IN (0,1)), photo BLOB, country TEXT NOT NULL DEFAULT '', region TEXT NOT NULL DEFAULT '', grapes TEXT NOT NULL DEFAULT '', wineType TEXT NOT NULL DEFAULT '', sharedSlot INTEGER NOT NULL DEFAULT 0 CHECK(sharedSlot IN (0,1)), bottleMl INTEGER, marketLowCents INTEGER, marketValueCents INTEGER, marketSource TEXT NOT NULL DEFAULT '', marketAsOf TEXT NOT NULL DEFAULT '', cellar TEXT NOT NULL DEFAULT 'Mein Keller', cellarKey TEXT NOT NULL DEFAULT 'mein keller', criticReviews TEXT NOT NULL DEFAULT '[]')");
+        db.execSQL("CREATE TABLE bottles (id INTEGER PRIMARY KEY, producer TEXT NOT NULL, name TEXT NOT NULL, vintage INTEGER, rack TEXT NOT NULL, slot TEXT NOT NULL, rackKey TEXT NOT NULL, slotKey TEXT NOT NULL, drinkFrom INTEGER, drinkUntil INTEGER, peakFrom INTEGER, peakUntil INTEGER, priceCents INTEGER, notes TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0 CHECK(consumed IN (0,1)), photo BLOB, country TEXT NOT NULL DEFAULT '', region TEXT NOT NULL DEFAULT '', grapes TEXT NOT NULL DEFAULT '', wineType TEXT NOT NULL DEFAULT '', sharedSlot INTEGER NOT NULL DEFAULT 0 CHECK(sharedSlot IN (0,1)), bottleMl INTEGER, marketLowCents INTEGER, marketValueCents INTEGER, marketSource TEXT NOT NULL DEFAULT '', marketAsOf TEXT NOT NULL DEFAULT '', cellar TEXT NOT NULL DEFAULT 'Mein Keller', cellarKey TEXT NOT NULL DEFAULT 'mein keller', criticReviews TEXT NOT NULL DEFAULT '[]', wineSource TEXT NOT NULL DEFAULT '')");
         createLocationRules(db);createRackTable(db);
     }
     private void createRackTable(SQLiteDatabase db){
@@ -38,7 +38,7 @@ final class CellarDb extends SQLiteOpenHelper {
         db.execSQL("CREATE TRIGGER prevent_mixed_location_update BEFORE UPDATE ON bottles WHEN NEW.consumed=0 AND NEW.rackKey<>'' AND NEW.slotKey<>'' AND EXISTS (SELECT 1 FROM bottles WHERE id<>OLD.id AND consumed=0 AND cellarKey=NEW.cellarKey AND rackKey=NEW.rackKey AND slotKey=NEW.slotKey AND sharedSlot<>NEW.sharedSlot) BEGIN SELECT RAISE(ABORT,'Conflicting location type'); END");
     }
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        if (newVersion!=6 || oldVersion<1 || oldVersion>5) throw new IllegalStateException("Missing migration; data not deleted.");
+        if (newVersion!=7 || oldVersion<1 || oldVersion>6) throw new IllegalStateException("Missing migration; data not deleted.");
         if (oldVersion == 1) {
             db.execSQL("ALTER TABLE bottles ADD COLUMN country TEXT NOT NULL DEFAULT ''");
             db.execSQL("ALTER TABLE bottles ADD COLUMN region TEXT NOT NULL DEFAULT ''");
@@ -65,8 +65,8 @@ final class CellarDb extends SQLiteOpenHelper {
         db.execSQL("DROP TRIGGER IF EXISTS prevent_mixed_location_update");
         createLocationRules(db);
         }
-        db.execSQL("ALTER TABLE bottles ADD COLUMN criticReviews TEXT NOT NULL DEFAULT '[]'");
-        createRackTable(db);
+        if(oldVersion<6){db.execSQL("ALTER TABLE bottles ADD COLUMN criticReviews TEXT NOT NULL DEFAULT '[]'");createRackTable(db);}
+        db.execSQL("ALTER TABLE bottles ADD COLUMN wineSource TEXT NOT NULL DEFAULT ''");
     }
 
     private static ContentValues values(Bottle b) {
@@ -80,7 +80,7 @@ final class CellarDb extends SQLiteOpenHelper {
         v.put("peakFrom", b.peakFrom); v.put("peakUntil", b.peakUntil);
         v.put("priceCents", b.priceCents);v.put("bottleMl",b.bottleMl);v.put("marketLowCents",b.marketLowCents);
         v.put("marketValueCents",b.marketValueCents);v.put("marketSource",b.marketSource);v.put("marketAsOf",b.marketAsOf);
-        v.put("notes", b.notes);
+        v.put("notes", b.notes);v.put("wineSource",b.wineSource);
         try{v.put("criticReviews",CriticReviews.clean(b.criticReviews));}catch(Exception e){throw new IllegalArgumentException("Ungültige Kritikerbewertungen.",e);}
         v.put("consumed", b.consumed ? 1 : 0); v.put("sharedSlot",b.sharedSlot?1:0);
         return v;
@@ -262,7 +262,7 @@ final class CellarDb extends SQLiteOpenHelper {
         p=col(c,"marketLowCents");b.marketLowCents=c.isNull(p)?null:c.getLong(p);
         p=col(c,"marketValueCents");b.marketValueCents=c.isNull(p)?null:c.getLong(p);
         b.marketSource=string(c,"marketSource");b.marketAsOf=string(c,"marketAsOf");
-        b.criticReviews=string(c,"criticReviews");
+        b.criticReviews=string(c,"criticReviews");b.wineSource=string(c,"wineSource");
         b.notes=string(c,"notes"); b.consumed=integer(c,"consumed")==1; b.sharedSlot=integer(c,"sharedSlot")==1;
         return b;
     }
@@ -275,9 +275,9 @@ final class CellarDb extends SQLiteOpenHelper {
         }
         return result;
     }
-    // Version 6 includes rack layouts and critic reviews; older backups remain readable.
+    // Version 7 adds label data provenance; older backups remain readable.
     void exportBackup(Writer out) throws Exception {
-        out.write("{\"format\":\"kellerklar-local\",\"version\":6,\"bottles\":[");
+        out.write("{\"format\":\"kellerklar-local\",\"version\":7,\"bottles\":[");
         boolean first=true;
         for(Bottle b:list()) {
             ContentValues v=values(b); JSONObject row=new JSONObject();
@@ -300,10 +300,10 @@ final class CellarDb extends SQLiteOpenHelper {
         return "\""+s.replace("\"","\"\"")+"\"";
     }
     void exportCsv(Writer out) throws Exception {
-        out.write("\ufeffProduzent;Wein;Jahrgang;Land;Region;Rebsorten;Weintyp;Keller;Regal;Platz;Platztyp;Status;Preis CHF;Flaschengrösse ml;Günstigster Angebotspreis CHF;Geschätzter Marktwert CHF;Preisquelle;Preisdatum;Trinkfenster von;Trinkfenster bis;Persönliches Fenster von;Persönliches Fenster bis;Notizen;Kritikerbewertungen\r\n");
+        out.write("\ufeffProduzent;Wein;Jahrgang;Land;Region;Rebsorten;Weintyp;Keller;Regal;Platz;Platztyp;Status;Preis CHF;Flaschengrösse ml;Günstigster Angebotspreis CHF;Geschätzter Marktwert CHF;Preisquelle;Preisdatum;Trinkfenster von;Trinkfenster bis;Persönliches Fenster von;Persönliches Fenster bis;Notizen;Kritikerbewertungen;Weindatenquelle\r\n");
         for(Bottle b:list()) {
             String[] fields={b.producer,b.name,b.vintage==null?"":b.vintage.toString(),b.country,b.region,b.grapes,b.wineType,b.cellar,b.rack,b.slot,b.sharedSlot?"Grossfach":"Einzelplatz",b.consumed?"Getrunken":"Bestand",Bottle.price(b.priceCents),b.bottleMl==null?"":b.bottleMl.toString(),Bottle.price(b.marketLowCents),Bottle.price(b.marketValueCents),b.marketSource,b.marketAsOf,
-                b.drinkFrom==null?"":b.drinkFrom.toString(),b.drinkUntil==null?"":b.drinkUntil.toString(),b.peakFrom==null?"":b.peakFrom.toString(),b.peakUntil==null?"":b.peakUntil.toString(),b.notes,CriticReviews.display(b.criticReviews,true)};
+                b.drinkFrom==null?"":b.drinkFrom.toString(),b.drinkUntil==null?"":b.drinkUntil.toString(),b.peakFrom==null?"":b.peakFrom.toString(),b.peakUntil==null?"":b.peakUntil.toString(),b.notes,CriticReviews.display(b.criticReviews,true),b.wineSource};
             for(int i=0;i<fields.length;i++){if(i!=0)out.write(";");out.write(csv(fields[i]));} out.write("\r\n");
         }
     }
@@ -329,7 +329,7 @@ final class CellarDb extends SQLiteOpenHelper {
             if(!p.matches("[0-9]{1,11}")) throw new IllegalArgumentException("Ungültiger Preis im Backup.");
             b.priceCents=Long.parseLong(p);
         }
-        b.notes=o.getString("notes");b.criticReviews=CriticReviews.clean(o.optString("criticReviews","[]"));
+        b.notes=o.getString("notes");b.criticReviews=CriticReviews.clean(o.optString("criticReviews","[]"));b.wineSource=o.optString("wineSource","");
         String state=o.get("consumed").toString();
         if(!state.equals("0")&&!state.equals("1")) throw new IllegalArgumentException("Ungültiger Flaschenstatus.");
         b.consumed=state.equals("1");
@@ -347,7 +347,7 @@ final class CellarDb extends SQLiteOpenHelper {
         SQLiteDatabase db=getWritableDatabase(); db.beginTransaction();
         try (JsonReader data=new JsonReader(source)) {
             db.delete("bottles",null,null);db.delete("rack_layouts",null,null);
-            String format=null; int version=-1,count=0; boolean rowsSeen=false, missingExtra=false, missingShared=false, missingMarket=false, missingCellar=false, missingCritics=false, racksSeen=false;
+            String format=null; int version=-1,count=0; boolean rowsSeen=false, missingExtra=false, missingShared=false, missingMarket=false, missingCellar=false, missingCritics=false, missingSource=false, racksSeen=false;
             HashSet<String> keys=new HashSet<>();
             data.beginObject();
             while(data.hasNext()){
@@ -376,6 +376,7 @@ final class CellarDb extends SQLiteOpenHelper {
                         if(row.isNull("marketSource")||row.isNull("marketAsOf"))missingMarket=true;
                         if(!row.has("cellar")||row.isNull("cellar"))missingCellar=true;
                         if(!row.has("criticReviews")||row.isNull("criticReviews"))missingCritics=true;
+                        if(!row.has("wineSource")||row.isNull("wineSource"))missingSource=true;
                         ContentValues v=values(fromJson(row));
                         if(!row.isNull("photo")){
                             String encoded=row.getString("photo");
@@ -407,7 +408,7 @@ final class CellarDb extends SQLiteOpenHelper {
                 }
             }
             data.endObject();
-            if(data.peek()!=JsonToken.END_DOCUMENT||!rowsSeen||!"kellerklar-local".equals(format)||(version<1||version>6)||(version>=2&&missingExtra)||(version>=3&&missingShared)||(version>=4&&missingMarket)||(version>=5&&missingCellar)||(version>=6&&(missingCritics||!racksSeen)))
+            if(data.peek()!=JsonToken.END_DOCUMENT||!rowsSeen||!"kellerklar-local".equals(format)||(version<1||version>7)||(version>=2&&missingExtra)||(version>=3&&missingShared)||(version>=4&&missingMarket)||(version>=5&&missingCellar)||(version>=6&&(missingCritics||!racksSeen))||(version>=7&&missingSource))
                 throw new IllegalArgumentException("Kein unterstütztes oder vollständiges Kellerklar-Backup.");
             db.setTransactionSuccessful(); return count;
         } finally {db.endTransaction();}

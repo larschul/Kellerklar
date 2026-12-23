@@ -27,9 +27,10 @@ def rejected(fn):
     raise AssertionError("Location conflict accepted")
 
 # Migration from each previous schema; preserve original metadata, image, and occupied slot.
-for version in (1,2,3,4,5):
+for version in (1,2,3,4,5,6):
     old=sqlite3.connect(":memory:")
-    legacy_create=creation[0].replace(", criticReviews TEXT NOT NULL DEFAULT '[]'","")
+    legacy_create=creation[0].replace(", wineSource TEXT NOT NULL DEFAULT ''","")
+    if version<6:legacy_create=legacy_create.replace(", criticReviews TEXT NOT NULL DEFAULT '[]'","")
     if version<5:legacy_create=re.sub(r", cellar TEXT NOT NULL DEFAULT 'Mein Keller', cellarKey TEXT NOT NULL DEFAULT 'mein keller'","",legacy_create)
     if version<4:
         legacy_create=re.sub(r", (bottleMl|marketLowCents|marketValueCents) INTEGER|, (marketSource|marketAsOf) TEXT NOT NULL DEFAULT ''","",legacy_create)
@@ -52,7 +53,7 @@ for version in (1,2,3,4,5):
         old.execute("UPDATE bottles SET bottleMl=750,marketLowCents=4200,marketValueCents=4500,marketSource='Example',marketAsOf='2026-12-22' WHERE name='Historic'")
     for statement in migration:
         field=statement.split(" ADD COLUMN ")[1].split()[0]
-        if field=="criticReviews" or (version<5 and field in ("cellar","cellarKey")) or (version<4 and field in ("bottleMl","marketLowCents","marketValueCents","marketSource","marketAsOf")) or (version<3 and field=="sharedSlot") or (version==1 and field in ("country","region","grapes","wineType")):
+        if field=="wineSource" or (version<6 and field=="criticReviews") or (version<5 and field in ("cellar","cellarKey")) or (version<4 and field in ("bottleMl","marketLowCents","marketValueCents","marketSource","marketAsOf")) or (version<3 and field=="sharedSlot") or (version==1 and field in ("country","region","grapes","wineType")):
             old.execute(statement)
     for statement in drops:old.execute(statement)
     for statement in creation[1:]:old.execute(statement)
@@ -60,11 +61,12 @@ for version in (1,2,3,4,5):
     market=(750,4200,4500,"Example","2026-12-22") if version>=4 else (None,None,None,"","")
     assert old.execute("SELECT name,notes,photo,sharedSlot,country,region,grapes,wineType,bottleMl,marketLowCents,marketValueCents,marketSource,marketAsOf,cellar,cellarKey FROM bottles WHERE name='Historic'").fetchone()==("Historic","note",b"photo",0,*geo,*market,"Mein Keller","mein keller")
     assert old.execute("SELECT criticReviews FROM bottles WHERE name='Historic'").fetchone()==("[]",)
+    assert old.execute("SELECT wineSource FROM bottles WHERE name='Historic'").fetchone()==("",)
     if version>=3:assert old.execute("SELECT count(*) FROM bottles WHERE sharedSlot=1 AND rackKey='b'").fetchone()[0]==2
     rejected(lambda:add(old,"a","01",shared=1))
     old.execute("UPDATE bottles SET consumed=1")
     add(old,"a","01",shared=1);add(old,"A","01",shared=1)
-print("SQLite: v1–v5 migration preserves market fields, photos, storage rules and sets default cellar.")
+print("SQLite: v1–v6 migration preserves market fields, photos, storage rules and sets default cellar.")
 
 # Single positions remain unique; consumed records release a position.
 a=add(db,"A","1")

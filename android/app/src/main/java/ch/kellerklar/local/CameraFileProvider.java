@@ -15,16 +15,21 @@ import java.io.FileNotFoundException;
 public final class CameraFileProvider extends ContentProvider {
     static final String SUFFIX=".camera";
     static final String NAME="capture.jpg";
+    static final String SHARE="label-share.jpg";
     static Uri uri(String packageName) {
         return Uri.parse("content://"+packageName+SUFFIX+"/"+NAME);
     }
+    static Uri shareUri(String packageName){return Uri.parse("content://"+packageName+SUFFIX+"/"+SHARE);}
     private File file(Uri uri) {
-        if(!uri.equals(uri(getContext().getPackageName()))) throw new SecurityException("Ungültiger Fotopfad.");
-        return new File(getContext().getCacheDir(),NAME);
+        String packageName=getContext().getPackageName();
+        if(uri.equals(uri(packageName)))return new File(getContext().getCacheDir(),NAME);
+        if(uri.equals(shareUri(packageName)))return new File(getContext().getCacheDir(),SHARE);
+        throw new SecurityException("Ungültiger Fotopfad.");
     }
     @Override public boolean onCreate(){return true;}
     @Override public String getType(Uri uri){file(uri);return "image/jpeg";}
     @Override public ParcelFileDescriptor openFile(Uri uri,String mode)throws FileNotFoundException{
+        if(uri.equals(shareUri(getContext().getPackageName()))&&!"r".equals(mode))throw new SecurityException("Etikettenfreigabe ist nur lesbar.");
         return ParcelFileDescriptor.open(file(uri),ParcelFileDescriptor.parseMode(mode));
     }
     @Override public Cursor query(Uri uri,String[] projection,String selection,String[] args,String sort){
@@ -33,7 +38,7 @@ public final class CameraFileProvider extends ContentProvider {
         MatrixCursor c=new MatrixCursor(cols);
         Object[] row=new Object[cols.length];
         for(int i=0;i<cols.length;i++) {
-            if(OpenableColumns.DISPLAY_NAME.equals(cols[i]))row[i]=NAME;
+            if(OpenableColumns.DISPLAY_NAME.equals(cols[i]))row[i]=f.getName();
             else if(OpenableColumns.SIZE.equals(cols[i]))row[i]=f.length();
         }
         c.addRow(row); return c;
@@ -42,3 +47,4 @@ public final class CameraFileProvider extends ContentProvider {
     @Override public int update(Uri u,ContentValues v,String s,String[] a){throw new UnsupportedOperationException();}
     @Override public int delete(Uri u,String s,String[] a){throw new UnsupportedOperationException();}
 }
+

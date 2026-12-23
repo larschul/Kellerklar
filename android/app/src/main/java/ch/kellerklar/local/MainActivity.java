@@ -69,6 +69,10 @@ public final class MainActivity extends Activity {
     private int maturityFilter=0, sortOrder=0;
     private Button filterButton;
     private EditText[] scanFields;
+    private EditText scanSource;
+    private String lastScanQuery="";
+    private File scanPhotoFile(){return new File(getCacheDir(),"scan-hi.jpg");}
+    private File sharePhotoFile(){return new File(getCacheDir(),CameraFileProvider.SHARE);}
     private int scanToken=0;
     private CheckBox sharedBox;
     private LinearLayout extraVintageContainer;
@@ -219,7 +223,7 @@ public final class MainActivity extends Activity {
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); return body;
     }
     private void home() {
-        scanToken++; scanFields=null; sharedBox=null; extraVintageContainer=null; extraVintages.clear(); editing=false; currentBottle=null; pendingPicture=null; draftFields.clear(); draftPhoto().delete(); cameraFile().delete(); base(); bottles=db.list();
+        scanToken++; scanFields=null; sharedBox=null; extraVintageContainer=null; extraVintages.clear(); editing=false; currentBottle=null; pendingPicture=null; draftFields.clear(); draftPhoto().delete(); cameraFile().delete(); scanPhotoFile().delete(); sharePhotoFile().delete(); lastScanQuery=""; scanSource=null; base(); bottles=db.list();
         root.addView(label("Kellerklar",28,WINE,true));
         gap(root,8);
         pair(root,button("+ Erfassen",true,this::newFromScope),button(selectedCellar==null?"Alle Keller":selectedCellar,false,this::cellarMenu));
@@ -1007,7 +1011,7 @@ public final class MainActivity extends Activity {
     private void form(Bottle bottle){form(bottle,false);}
     private void form(Bottle bottle,boolean restoreDraft) {
         scanToken++; scanFields=null; sharedBox=null; extraVintageContainer=null; addVintageButton=null; extraVintages.clear(); editing=true; currentBottle=bottle; pendingPicture=null; draftFields.clear();
-        if(!restoreDraft){draftPhoto().delete();cameraFile().delete();}
+        if(!restoreDraft){draftPhoto().delete();cameraFile().delete();scanPhotoFile().delete();sharePhotoFile().delete();lastScanQuery="";}
         base(); root.addView(label(bottle.id==0?"Flasche erfassen":"Flasche bearbeiten",25,WINE,true));
         LinearLayout body=scrollBody();
         int text=InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
@@ -1016,10 +1020,13 @@ public final class MainActivity extends Activity {
         photoStatus=label("",14,MUTED,false);body.addView(photoStatus);
         photoPreview=new ImageView(this);photoPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
         photoPreview.setContentDescription("Etikettenfoto");body.addView(photoPreview,new LinearLayout.LayoutParams(-1,dp(180)));
-        addButton(body,"Text aus Foto lesen (optional)",false,()->{
-            byte[] picture=pendingPicture!=null?pendingPicture:(currentBottle!=null&&currentBottle.id!=0?db.photo(currentBottle.id):null);
+        pair(body,button("Offline-Scan",false,()->{
+            byte[] picture=labelPhoto();
             if(picture==null){error("Zuerst Etikett fotografieren oder Foto auswählen.");return;}scanPhoto(picture);
-        });
+        }),button("ChatGPT-Fotoanalyse",true,this::shareLabelPhoto));
+        addButton(body,"ChatGPT-Ergebnis einfügen",false,this::importChatGptLabel);
+        addButton(body,"Weindatenbank abgleichen",false,()->catalogDialog(scanFields,"",val(scanFields[2])));
+        body.addView(label("Kostenfrei: Offline-Scan, Abgleich mit ELID.wine, oder Foto mit deinem vorhandenen ChatGPT-Zugang analysieren.",13,MUTED,false));
         refreshPhoto();
         Button reuse=bottle.id==0?button("Wein-Stammdaten aus Bestand übernehmen",false,()->{}):null;
         if(reuse!=null){gap(body,8);body.addView(reuse,new LinearLayout.LayoutParams(-1,dp(48)));}
@@ -1043,7 +1050,8 @@ public final class MainActivity extends Activity {
             public void onTextChanged(CharSequence t,int start,int before,int count){setSuggestions(region,StemSuggestions.regions(stems,t.toString()));}
             public void afterTextChanged(Editable t){}
         });
-        scanFields=new EditText[]{name,producer,vintage,country,region};
+        scanFields=new EditText[]{name,producer,vintage,country,region,grapes,wineType,size};
+        scanSource=field(body,"Weindatenquelle (optional)",bottle.wineSource,text);
         if(reuse!=null)reuse.setOnClickListener(v->chooseWine(name,producer,country,region,grapes,wineType));
         addButton(body,"Bestehenden Keller auswählen",false,()->{
             ArrayList<String> choices=new ArrayList<>(cellarNames());
@@ -1125,7 +1133,7 @@ public final class MainActivity extends Activity {
                 b.country=val(country);b.region=val(region);b.grapes=StemSuggestions.cleanGrapeInput(val(grapes));b.wineType=val(wineType);
                 b.cellar=val(cellar);b.rack=val(rack);b.slot=val(slot);b.sharedSlot=sharedBox.isChecked();b.drinkFrom=Bottle.year(val(from));b.drinkUntil=Bottle.year(val(until));
                 b.peakFrom=Bottle.year(val(peakFrom));b.peakUntil=Bottle.year(val(peakUntil));
-                b.priceCents=Bottle.cents(val(price));b.notes=val(notes);b.criticReviews=CriticReviews.clean(val(criticState));
+                b.priceCents=Bottle.cents(val(price));b.notes=val(notes);b.criticReviews=CriticReviews.clean(val(criticState));b.wineSource=val(scanSource);
                 if(bottle.id!=0&&!"[]".equals(b.criticReviews)&&
                     (!Bottle.matchesValue(b.name,bottle.name)||!Bottle.matchesValue(b.producer,bottle.producer)||!java.util.Objects.equals(b.vintage,bottle.vintage)))
                     throw new IllegalArgumentException("Weinname, Produzent oder Jahrgang geändert. Entferne zuerst die bisherigen Kritikerbewertungen, damit keine falschen Bewertungen zugeordnet werden.");
@@ -1260,25 +1268,140 @@ public final class MainActivity extends Activity {
         byte[] data=pendingPicture!=null?pendingPicture:(currentBottle!=null&&currentBottle.id!=0?db.photo(currentBottle.id):null);
         Bitmap bitmap=data==null?null:BitmapFactory.decodeByteArray(data,0,data.length);
         photoPreview.setImageBitmap(bitmap);photoPreview.setVisibility(bitmap==null?View.GONE:View.VISIBLE);
-        photoStatus.setText(bitmap==null?"Kein Etikettenfoto (optional)":pendingPicture!=null?"Foto bereit – wird mit Flasche(n) gespeichert. Texterkennung optional.":"Gespeichertes Etikettenfoto");
+        photoStatus.setText(bitmap==null?"Kein Etikettenfoto (optional)":pendingPicture!=null?"Foto bereit – wird mit Flasche(n) gespeichert.":"Gespeichertes Etikettenfoto");
     }
+    private byte[] labelPhoto(){
+        return pendingPicture!=null?pendingPicture:(currentBottle!=null&&currentBottle.id!=0?db.photo(currentBottle.id):null);
+    }
+    private boolean scanActive(int token){return !isFinishing()&&!isDestroyed()&&editing&&token==scanToken;}
     private void scanPhoto(byte[] picture) {
         if(scanFields==null)return;
         final int token=++scanToken;
-        Bitmap bitmap=BitmapFactory.decodeByteArray(picture,0,picture.length);
+        Bitmap hi=pendingPicture!=null?BitmapFactory.decodeFile(scanPhotoFile().getAbsolutePath()):null;
+        final Bitmap bitmap=hi!=null?hi:BitmapFactory.decodeByteArray(picture,0,picture.length);
         if(bitmap==null){error("Foto nicht lesbar.");return;}
-        photoStatus.setText("Etikett wird auf dem Gerät gelesen …");
+        photoStatus.setText("Etikett wird lokal in zwei Durchgängen gelesen …");
         TextRecognizer recognizer=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
         recognizer.process(InputImage.fromBitmap(bitmap,0)).addOnCompleteListener(task->{
-            recognizer.close();bitmap.recycle();
-            if(isFinishing()||isDestroyed()||!editing||token!=scanToken)return;
-            refreshPhoto();
-            if(!task.isSuccessful()){error("Texterkennung fehlgeschlagen. Foto bleibt erhalten; Angaben können manuell erfasst werden.");return;}
-            String raw=task.getResult().getText();
-            LabelScan scan=new LabelScan(raw,Calendar.getInstance().get(Calendar.YEAR));
-            if(scan.lines.isEmpty()){error("Kein Text erkannt. Fotografiere das Etikett frontal und bei gutem Licht.");return;}
-            reviewScan(scan);
+            final String first=task.isSuccessful()?task.getResult().getText():"";
+            if(!scanActive(token)){recognizer.close();bitmap.recycle();return;}
+            Bitmap contrast=null;
+            try{
+                float scale=Math.min(1f,2000f/Math.max(bitmap.getWidth(),bitmap.getHeight()));
+                int w=Math.max(1,Math.round(bitmap.getWidth()*scale)),h=Math.max(1,Math.round(bitmap.getHeight()*scale));
+                contrast=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+                android.graphics.Canvas canvas=new android.graphics.Canvas(contrast);
+                android.graphics.ColorMatrix matrix=new android.graphics.ColorMatrix();matrix.setSaturation(0);
+                matrix.postConcat(new android.graphics.ColorMatrix(new float[]{1.35f,0,0,0,-35,0,1.35f,0,0,-35,0,0,1.35f,0,-35,0,0,0,1,0}));
+                android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG);
+                paint.setColorFilter(new android.graphics.ColorMatrixColorFilter(matrix));
+                canvas.drawBitmap(bitmap,null,new android.graphics.Rect(0,0,w,h),paint);
+            }catch(RuntimeException e){if(contrast!=null)contrast.recycle();contrast=null;}finally{bitmap.recycle();}
+            if(contrast==null){recognizer.close();finishScan(token,first);return;}
+            final Bitmap second=contrast;
+            recognizer.process(InputImage.fromBitmap(second,0)).addOnCompleteListener(t->{
+                String both=first+(t.isSuccessful()?"\n"+t.getResult().getText():"");
+                recognizer.close();second.recycle();finishScan(token,both);
+            });
         });
+    }
+    private void finishScan(int token,String raw){
+        if(!scanActive(token))return;refreshPhoto();
+        LabelScan scan=new LabelScan(raw,Calendar.getInstance().get(Calendar.YEAR));
+        lastScanQuery=scan.query;
+        if(scan.lines.isEmpty()){new AlertDialog.Builder(this).setTitle("Kein Text erkannt").setMessage("Versuche ein frontales Foto ohne Spiegelungen oder die ChatGPT-Fotoanalyse.").setNegativeButton("Schliessen",null).setPositiveButton("ChatGPT",(d,w)->shareLabelPhoto()).show();return;}
+        reviewScan(scan);
+    }
+    private void copyText(String text){
+        ((android.content.ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Kellerklar",text));
+    }
+    private void shareLabelPhoto(){
+        byte[] picture=labelPhoto();if(picture==null){error("Zuerst ein Etikettenfoto aufnehmen oder auswählen.");return;}
+        new AlertDialog.Builder(this).setTitle("Foto mit ChatGPT analysieren")
+            .setMessage("Der Analyseauftrag wird kopiert. Wähle ChatGPT im Android-Teilen-Menü, füge den Auftrag bei Bedarf ein und kopiere die JSON-Antwort. Kehre danach zurück und tippe auf «ChatGPT-Ergebnis einfügen». Falls ChatGPT nicht angezeigt wird, öffne es selbst und hänge das Foto an. Das Foto geht nur an die von dir gewählte App, nicht an ELID. Keine kostenpflichtige API.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Auftrag kopieren & Foto teilen",(d,w)->{
+                try{
+                    copyText(WineLabelProposal.prompt());
+                    File file=sharePhotoFile();
+                    if(pendingPicture!=null&&scanPhotoFile().isFile())
+                        java.nio.file.Files.copy(scanPhotoFile().toPath(),file.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    else try(FileOutputStream out=new FileOutputStream(file)){out.write(picture);}
+                    Uri uri=CameraFileProvider.shareUri(getPackageName());
+                    Intent send=new Intent(Intent.ACTION_SEND).setType("image/jpeg");
+                    send.putExtra(Intent.EXTRA_STREAM,uri);send.putExtra(Intent.EXTRA_TEXT,WineLabelProposal.prompt());
+                    send.setClipData(ClipData.newRawUri("Etikettenfoto",uri));send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    Intent chooser=Intent.createChooser(send,"Etikettenfoto teilen");chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);chooser.setClipData(send.getClipData());startActivity(chooser);
+                }catch(Exception e){error("Foto konnte nicht geteilt werden. Der Auftrag ist kopiert; ChatGPT kann auch manuell geöffnet werden.");}
+            }).show();
+    }
+    private void importChatGptLabel(){
+        EditText input=new EditText(this);input.setHint("JSON-Antwort einfügen");input.setMinLines(5);input.setMaxLines(10);
+        android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);
+        if(clipboard.hasPrimaryClip()){
+            ClipData clip=clipboard.getPrimaryClip();
+            if(clip!=null&&clip.getItemCount()>0){CharSequence value=clip.getItemAt(0).getText();if(value!=null&&value.length()<=18000&&value.toString().contains("kellerklar-label-v1"))input.setText(value);}
+        }
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("ChatGPT-Weindaten importieren").setView(input)
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Prüfen",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            try{WineLabelProposal p=WineLabelProposal.parse(val(input));dialog.dismiss();reviewLabelProposal(p);}
+            catch(Exception e){input.setError("Keine gültige Kellerklar-JSON-Antwort. "+e.getMessage());}
+        }));dialog.show();
+    }
+    private void reviewLabelProposal(WineLabelProposal p){
+        if(scanFields==null)return;final EditText[] target=scanFields;
+        String[] titles={"Weinname","Produzent","Jahrgang (Etikett)","Land","Region","Rebsorten","Weintyp","Flaschengrösse (ml)"};
+        ScrollView view=new ScrollView(this);LinearLayout body=vertical();body.setPadding(dp(20),dp(10),dp(20),dp(10));view.addView(body);
+        body.addView(label(p.source,13,WINE,true));if(!p.uncertainty.isEmpty())body.addView(label(p.uncertainty,13,MUTED,false));
+        body.addView(label("Prüfe die Weinidentität. Leere Vorschläge verändern die bisherigen Angaben nicht.",14,MUTED,false));gap(body,8);
+        EditText[] fields=new EditText[8];
+        for(int i=0;i<fields.length;i++){fields[i]=proposal(body,titles[i],p.fields[i]);fields[i].setHint("Bisher: "+val(target[i]));if(i==2||i==7)fields[i].setInputType(InputType.TYPE_CLASS_NUMBER);}
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Weindaten prüfen").setView(view).setNegativeButton("Abbrechen",null).setPositiveButton("Übernehmen",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(target!=scanFields){dialog.dismiss();return;}
+            try{Bottle.year(val(fields[2]));Bottle.volume(val(fields[7]));}catch(Exception e){error(e.getMessage());return;}
+            if(!p.fields[2].isEmpty()&&!val(fields[2]).equals(p.fields[2])&&!val(fields[5]).isEmpty()){
+                error("Jahrgang geändert. Bitte Rebsortenvorschlag zuerst entfernen und neu prüfen.");return;
+            }
+            for(int i=0;i<fields.length;i++)if(!val(fields[i]).isEmpty())target[i].setText(val(fields[i]));
+            scanSource.setText(p.source);dialog.dismiss();
+        }));dialog.show();
+    }
+    private void catalogDialog(EditText[] target,String initialQuery,String year){
+        if(target==null||target!=scanFields)return;
+        String existing=(val(target[1])+" "+val(target[0])+" "+val(target[2])).trim();
+        String q=!initialQuery.isEmpty()?initialQuery:!existing.isEmpty()?existing:lastScanQuery;
+        EditText input=new EditText(this);input.setText(q);input.setHint("Produzent und Weinname");input.setSingleLine(false);
+        LinearLayout body=vertical();body.setPadding(dp(16),dp(10),dp(16),dp(10));
+        body.addView(label("Nur der Suchtext wird an die kostenlose öffentliche Weindatenbank gesendet, keine Fotos oder Kellerdaten.",14,MUTED,false));body.addView(input);
+        TextView credit=label(ElidCatalog.ATTRIBUTION+" · https://elid.wine",13,MUTED,false);credit.setAutoLinkMask(android.text.util.Linkify.WEB_URLS);credit.setText(credit.getText());body.addView(credit);
+        new AlertDialog.Builder(this).setTitle("Weindatenbank abgleichen").setView(body).setNegativeButton("Abbrechen",null)
+            .setPositiveButton("Suchen",(d,w)->catalogSearch(target,val(input),year)).show();
+    }
+    private void catalogSearch(EditText[] target,String query,String year){
+        if(query.isEmpty()){error("Bitte Weinname oder Produzent eingeben.");return;}
+        final int token=++scanToken;
+        ProgressDialog busy=new ProgressDialog(this);busy.setMessage("Suche in ELID.wine …");busy.setCancelable(true);busy.setOnCancelListener(d->scanToken++);busy.show();
+        new Thread(()->{
+            try{
+                List<ElidCatalog.Candidate> candidates=ElidCatalog.search(query);
+                runOnUiThread(()->{if(!scanActive(token)||target!=scanFields)return;busy.dismiss();
+                    if(candidates.isEmpty()){error("Kein Katalogtreffer. Versuch es mit Produzent und Weinname oder ChatGPT.");return;}
+                    String[] labels=new String[candidates.size()];for(int i=0;i<labels.length;i++)labels[i]=candidates.get(i).label();
+                    new AlertDialog.Builder(this).setTitle("Passenden Wein auswählen").setItems(labels,(d,w)->catalogLoad(target,candidates.get(w),year))
+                        .setNegativeButton("Keiner passt",null).show();
+                });
+            }catch(Exception e){runOnUiThread(()->{if(scanActive(token)){busy.dismiss();error("Weindatenbank: "+e.getMessage());}});}
+        }).start();
+    }
+    private void catalogLoad(EditText[] target,ElidCatalog.Candidate item,String year){
+        final int token=++scanToken;ProgressDialog busy=new ProgressDialog(this);busy.setMessage("Weindaten werden geladen …");busy.setCancelable(true);busy.setOnCancelListener(d->scanToken++);busy.show();
+        new Thread(()->{
+            try{WineLabelProposal p=ElidCatalog.wine(item.id,year);
+                if(!year.isEmpty())p.fields[2]=year;
+                runOnUiThread(()->{if(scanActive(token)&&target==scanFields){busy.dismiss();reviewLabelProposal(p);}});
+            }catch(Exception e){runOnUiThread(()->{if(scanActive(token)){busy.dismiss();error("Weindatenbank: "+e.getMessage());}});}
+        }).start();
     }
     private EditText proposal(LinearLayout parent,String title,String value) {
         parent.addView(label(title,14,INK,true));
@@ -1298,16 +1421,30 @@ public final class MainActivity extends Activity {
         year.setInputType(InputType.TYPE_CLASS_NUMBER);
         EditText country=proposal(body,"Land (Vorschlag)",val(target[3]).trim().isEmpty()?scan.country:"");
         EditText region=proposal(body,"Region (Vorschlag)",val(target[4]).trim().isEmpty()?scan.region:"");
-        body.addView(label("Unbekannte Angaben leer lassen. Die Fotoerkennung ist kein Abgleich mit einer Weindatenbank.",13,MUTED,false));
+        EditText grapes=proposal(body,"Rebsorten",val(target[5]).isEmpty()?scan.grapes:"");
+        EditText type=proposal(body,"Weintyp",val(target[6]).isEmpty()?scan.wineType:"");
+        EditText size=proposal(body,"Flaschengrösse (ml)",scan.bottleMl);size.setInputType(InputType.TYPE_CLASS_NUMBER);
+        body.addView(label("Unbekannte Angaben leer lassen.",13,MUTED,false));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Etikett prüfen").setView(view)
             .setNegativeButton("Nur Foto behalten",null).setPositiveButton("Übernehmen",null).create();
+        addButton(body,"Weindatenbank abgleichen",false,()->{dialog.dismiss();catalogDialog(target,scan.query,scan.year);});
+        List<Bottle> local=scan.localCandidates(db.list());
+        if(!local.isEmpty())addButton(body,"Passende Weine aus Bestand",false,()->{
+            String[] labels=new String[local.size()];for(int i=0;i<labels.length;i++)labels[i]=local.get(i).producer+" · "+local.get(i).name;
+            new AlertDialog.Builder(this).setTitle("Wein aus Bestand bestätigen").setItems(labels,(d,i)->{
+                Bottle b=local.get(i);dialog.dismiss();
+                reviewLabelProposal(new WineLabelProposal(new String[]{b.name,b.producer,scan.year,b.country,b.region,
+                    scan.year.equals(String.valueOf(b.vintage))?b.grapes:"",b.wineType,scan.bottleMl},"Eigener Kellerbestand","Identität und Jahrgang am Etikett prüfen."));
+            }).setNegativeButton("Keiner passt",null).show();
+        });
         dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             if(target!=scanFields){dialog.dismiss();return;}
-            try{Bottle.year(val(year));}catch(IllegalArgumentException e){year.setError(e.getMessage());return;}
+            try{Bottle.year(val(year));Bottle.volume(val(size));}catch(IllegalArgumentException e){error(e.getMessage());return;}
             int a=wine.getSelectedItemPosition(),b=producer.getSelectedItemPosition();
             if(a>0)target[0].setText(lines.get(a));if(b>0)target[1].setText(lines.get(b));
-            EditText[] proposals={year,country,region};
+            EditText[] proposals={year,country,region,grapes,type,size};
             for(int i=0;i<proposals.length;i++)if(!val(proposals[i]).trim().isEmpty())target[i+2].setText(val(proposals[i]).trim());
+            if(val(scanSource).isEmpty())scanSource.setText("Etikett (Offline-OCR)");
             dialog.dismiss();
         }));
         dialog.show();
@@ -1380,7 +1517,7 @@ public final class MainActivity extends Activity {
         BitmapFactory.Options opt=new BitmapFactory.Options();opt.inJustDecodeBounds=true;
         try(InputStream in=getContentResolver().openInputStream(uri)){BitmapFactory.decodeStream(in,null,opt);}
         if(opt.outWidth<=0||opt.outHeight<=0) throw new IOException("Bild konnte nicht gelesen werden.");
-        int sample=1;while((Math.max(opt.outWidth,opt.outHeight)+(long)sample-1)/sample>1600)sample*=2;
+        int sample=1;while((Math.max(opt.outWidth,opt.outHeight)+(long)sample-1)/sample>3200)sample*=2;
         opt.inJustDecodeBounds=false;opt.inSampleSize=sample;
         Bitmap bmp;try(InputStream in=getContentResolver().openInputStream(uri)){bmp=BitmapFactory.decodeStream(in,null,opt);}
         if(bmp==null) throw new IOException("Bild konnte nicht geöffnet werden.");
@@ -1399,6 +1536,10 @@ public final class MainActivity extends Activity {
                 Bitmap corrected=Bitmap.createBitmap(bmp,0,0,bmp.getWidth(),bmp.getHeight(),transform,true);
                 if(corrected!=bmp){bmp.recycle();bmp=corrected;}
             }
+            try(FileOutputStream hi=new FileOutputStream(scanPhotoFile())){bmp.compress(Bitmap.CompressFormat.JPEG,90,hi);}
+            catch(IOException e){scanPhotoFile().delete();}
+            float scale=Math.min(1f,1600f/Math.max(bmp.getWidth(),bmp.getHeight()));
+            if(scale<1){Bitmap small=Bitmap.createScaledBitmap(bmp,Math.max(1,Math.round(bmp.getWidth()*scale)),Math.max(1,Math.round(bmp.getHeight()*scale)),true);if(small!=bmp){bmp.recycle();bmp=small;}}
             for(int quality=85;quality>=25;quality-=15) {
                 ByteArrayOutputStream out=new ByteArrayOutputStream();bmp.compress(Bitmap.CompressFormat.JPEG,quality,out);
                 if(out.size()<=500000&&out.size()>0)return out.toByteArray();
@@ -1418,7 +1559,7 @@ public final class MainActivity extends Activity {
                 if(uri==null)throw new IOException("Kein Foto erhalten.");
                 byte[] picture=image(uri);
                 try(FileOutputStream out=new FileOutputStream(draftPhoto())){out.write(picture);}
-                scanToken++;pendingPicture=picture;refreshPhoto();
+                scanToken++;pendingPicture=picture;refreshPhoto();scanPhoto(picture);
             }else if(uri!=null&&(request==EXPORT||request==CSV))transfer(uri,request);
             else if(uri!=null&&request==IMPORT){
                 final Uri backupUri=uri;
@@ -1426,7 +1567,7 @@ public final class MainActivity extends Activity {
                     .setMessage("Alle aktuellen Flaschen, Notizen und Fotos werden durch die Datei ersetzt. Exportiere zuerst ein Backup deines jetzigen Bestands.")
                     .setNegativeButton("Abbrechen",null).setPositiveButton("Wiederherstellen",(d,w)->transfer(backupUri,IMPORT)).show();
             }
-        }catch(Exception e){error(e.getMessage());}
+        }catch(Exception e){if(request==CAMERA||request==PHOTO)scanPhotoFile().delete();error(e.getMessage());}
         finally{if(request==CAMERA)cameraFile().delete();}
     }
     private void error(String msg) {new AlertDialog.Builder(this).setTitle("Hinweis").setMessage(msg==null?"Vorgang fehlgeschlagen.":msg).setPositiveButton("OK",null).show();}

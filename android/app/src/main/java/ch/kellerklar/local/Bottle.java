@@ -17,6 +17,7 @@ public final class Bottle {
     public Integer bottleMl;
     public String marketSource="", marketAsOf="";
     public String criticReviews="[]";
+    public String wineSource="";
     public boolean consumed, sharedSlot;
 
     public static Integer year(String value) {
@@ -89,14 +90,14 @@ public final class Bottle {
         if (!sharedSlot) return java.util.Collections.singletonList(id);
         return java.util.Arrays.asList(normalize(cellar),normalize(rack),normalize(slot),normalize(name),normalize(producer),
             vintage,normalize(country),normalize(region),normalize(grapes),normalize(wineType),
-            drinkFrom,drinkUntil,peakFrom,peakUntil,priceCents,bottleMl,marketLowCents,marketValueCents,marketSource,marketAsOf,notes,criticReviews,consumed);
+            drinkFrom,drinkUntil,peakFrom,peakUntil,priceCents,bottleMl,marketLowCents,marketValueCents,marketSource,marketAsOf,notes,criticReviews,wineSource,consumed);
     }
 
     public void validate() {
         producer = clean(producer, 250); name = clean(name, 250);cellar=clean(cellar,120);
         if(cellar.isEmpty())throw new IllegalArgumentException("Bitte einen Kellernamen eingeben.");
         country = clean(country, 120); region = clean(region, 180); grapes = clean(grapes, 250); wineType = clean(wineType, 80);
-        rack = clean(rack, 120); slot = clean(slot, 120); notes = cleanNotes(notes); criticReviews=clean(criticReviews,40000); if(criticReviews.isEmpty())criticReviews="[]";
+        rack = clean(rack, 120); slot = clean(slot, 120); notes = cleanNotes(notes); wineSource=clean(wineSource,1200);criticReviews=clean(criticReviews,40000); if(criticReviews.isEmpty())criticReviews="[]";
         if (name.isEmpty()) throw new IllegalArgumentException("Bitte einen Weinnamen eingeben.");
         if (sharedSlot && (rack.isEmpty() || slot.isEmpty())) throw new IllegalArgumentException("Für ein Grossfach Regal und Fach angeben.");
         if (rack.isEmpty() != slot.isEmpty()) throw new IllegalArgumentException("Regal und Flaschenplatz gemeinsam angeben oder beide leer lassen.");
