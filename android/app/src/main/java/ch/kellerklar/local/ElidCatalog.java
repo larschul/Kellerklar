@@ -15,7 +15,7 @@ final class ElidCatalog {
     static final class Candidate {
         final String id,name,producer;
         final double score,producerScore,nameScore;
-        Candidate(String id,String name,String producer,double score){this.id=id;this.name=name;this.producer=producer;this.score=score;}
+        Candidate(String id,String name,String producer,double score,double producerScore,double nameScore){this.id=id;this.name=name;this.producer=producer;this.score=score;this.producerScore=producerScore;this.nameScore=nameScore;}
         String label(){return name+(producer.isEmpty()||name.contains(producer)?"":" · "+producer)+"\nTrefferwert "+String.format(Locale.ROOT,"%.2f",score)+(score<0.75?" · unsicher":"");}
     }
     private static String limited(JSONObject o,String key,int limit)throws JSONException{
