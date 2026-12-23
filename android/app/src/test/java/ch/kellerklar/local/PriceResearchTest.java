@@ -27,4 +27,17 @@ public class PriceResearchTest {
         try{PriceResearch.parse(root.toString(),PriceResearch.groups(source,null,false));fail("Missing link accepted");}
         catch(IllegalArgumentException expected){}
     }
+    @Test public void criticOnlyAndRangedWindows() throws Exception {
+        Bottle b=bottle(2016,750,"Home");JSONObject review=new JSONObject().put("critic","Example Critic").put("score","18/20")
+            .put("note","Frische und Länge").put("url","https://example.com/review").put("from",2026).put("until",2030);
+        JSONObject row=new JSONObject().put("id",ResearchKey.id(b)).put("low",JSONObject.NULL).put("estimate",JSONObject.NULL).put("critics",new JSONArray().put(review));
+        JSONObject root=new JSONObject().put("format","kellerklar-price-research").put("items",new JSONArray().put(row));
+        List<PriceResearch.Proposal> results=PriceResearch.parse(root.toString(),PriceResearch.groups(Arrays.asList(b),null,false));
+        assertEquals(1,results.size());assertNull(results.get(0).value.marketValueCents);assertTrue(CriticReviews.display(results.get(0).value.criticReviews,true).contains("2026–2030"));
+        assertEquals("[]",b.criticReviews);assertNull(b.drinkFrom);
+        assertEquals(1,new JSONArray(CriticReviews.merge(results.get(0).value.criticReviews,results.get(0).value.criticReviews)).length());
+        review.put("until",2020);
+        try{PriceResearch.parse(root.toString(),PriceResearch.groups(Arrays.asList(b),null,false));fail("Invalid window accepted");}
+        catch(IllegalArgumentException expected){}
+    }
 }

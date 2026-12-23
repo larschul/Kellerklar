@@ -21,7 +21,7 @@ jobs:
       - name: Check local data rules
         run: |
           mkdir -p /tmp/kellerklar-tests
-          javac -d /tmp/kellerklar-tests android/app/src/main/java/ch/kellerklar/local/Bottle.java android/app/src/main/java/ch/kellerklar/local/LabelScan.java android/app/src/main/java/ch/kellerklar/local/MarketSearch.java android/app/src/main/java/ch/kellerklar/local/ResearchKey.java android/tests/BottleTest.java
+          javac -d /tmp/kellerklar-tests android/app/src/main/java/ch/kellerklar/local/Bottle.java android/app/src/main/java/ch/kellerklar/local/LabelScan.java android/app/src/main/java/ch/kellerklar/local/MarketSearch.java android/app/src/main/java/ch/kellerklar/local/ResearchKey.java android/app/src/main/java/ch/kellerklar/local/RackLayout.java android/tests/BottleTest.java
           java -cp /tmp/kellerklar-tests ch.kellerklar.local.BottleTest
           python3 android/tests/test_schema.py
       - uses: gradle/actions/setup-gradle@v4
@@ -37,7 +37,7 @@ jobs:
         run: '"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose android/app/build/outputs/apk/debug/app-debug.apk'
       - uses: actions/upload-artifact@v4
         with:
-          name: Kellerklar-0.8-alpha-debug
+          name: Kellerklar-0.9-alpha-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7

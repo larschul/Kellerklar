@@ -95,6 +95,12 @@ public final class BottleTest {
         priority.drinkFrom=2027;priority.drinkUntil=2027;check(priority.drinkingPriority(2026)==3&&!priority.matchesMaturity(6,2026));
         priority.consumed=true;check(priority.drinkingPriority(2026)==5&&!priority.matchesMaturity(7,2026));
         check(!unknown.matchesMaturity(7,2026));
+        RackLayout layout=new RackLayout("Home","A",3,4,"A-",false);
+        check(layout.slot(0).equals("A-01")&&layout.slot(11).equals("A-12"));check(layout.index("a-03")==2);
+        invalid(()->layout.slot(12));invalid(()->new RackLayout("Home","A",30,20,"",false));
+        RackLayout coords=new RackLayout("Home","A",3,4,"A-",true);check(coords.slot(4).equals("A-02-01"));
+        Bottle taken=new Bottle();taken.cellar="Home";taken.rack="A";taken.slot="A-01";
+        check(layout.firstFree(java.util.Arrays.asList(taken))==1);taken.consumed=true;check(layout.firstFree(java.util.Arrays.asList(taken))==0);
         System.out.println("Bottle domain checks passed: "+checks);
     }
 }
