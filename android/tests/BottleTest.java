@@ -104,6 +104,13 @@ public final class BottleTest {
         check(layout.slot(0).equals("A-01")&&layout.slot(11).equals("A-12"));check(layout.index("a-03")==2);
         invalid(()->layout.slot(12));invalid(()->new RackLayout("Home","A",30,20,"",false));
         RackLayout coords=new RackLayout("Home","A",3,4,"A-",true);check(coords.slot(4).equals("A-02-01"));
+        RackLayout wall=new RackLayout("Home","Einzelflaschen",12,24,"",RackLayout.LETTER_ROW);
+        check(wall.slot(0).equals("A-01")&&wall.slot(23).equals("A-24")&&wall.slot(24).equals("B-01")&&wall.slot(287).equals("L-24"));
+        check(wall.index("l-24")==287&&wall.index("A-25")==-1&&wall.index("M-01")==-1);
+        check(wall.startIndex("A-24",2)==23);check(wall.slot(wall.startIndex("A-24",2)+1).equals("B-01"));
+        invalid(()->wall.startIndex("L-24",2));invalid(()->new RackLayout("Home","Invalid",27,4,"",RackLayout.LETTER_ROW));
+        java.util.HashSet<String> wallSlots=new java.util.HashSet<>();
+        for(int k=0;k<288;k++){check(wallSlots.add(wall.slot(k)));check(wall.index(wall.slot(k))==k);}
         Bottle taken=new Bottle();taken.cellar="Home";taken.rack="A";taken.slot="A-01";
         check(layout.firstFree(java.util.Arrays.asList(taken))==1);taken.consumed=true;check(layout.firstFree(java.util.Arrays.asList(taken))==0);
         Bottle stemA=new Bottle();stemA.name="Example";stemA.producer="Domaine Étoile";stemA.country="France";stemA.region="Burgund";stemA.grapes="Pinot Noir, Chardonnay";

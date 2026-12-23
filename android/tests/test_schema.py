@@ -128,3 +128,13 @@ rejected(lambda:db.execute("INSERT INTO rack_layouts VALUES(?,?,?,?,?,?,?,?)",("
 db.execute("UPDATE bottles SET criticReviews=? WHERE id=?",('[{"critic":"Example"}]',c))
 assert db.execute("SELECT notes,criticReviews FROM bottles WHERE id=?",(c,)).fetchone()==("",'[{"critic":"Example"}]')
 print("SQLite: rack settings scoped by cellar, separate critic metadata passed.")
+
+# Lettered wall preserves the numbering mode in the existing integer column.
+db.execute("INSERT INTO rack_layouts VALUES(?,?,?,?,?,?,?,?)",("Home","Einzelflaschen","home","einzelflaschen",12,24,"",2))
+assert db.execute("SELECT rows,cols,prefix,coordinate FROM rack_layouts WHERE rack='Einzelflaschen'").fetchone()==(12,24,"",2)
+a=add_cellar(db,"Home","Einzelflaschen","A-24")
+b=add_cellar(db,"Home","Einzelflaschen","B-01")
+rejected(lambda:add_cellar(db,"home","einzelflaschen","b-01"))
+db.execute("UPDATE bottles SET consumed=1 WHERE id=?",(a,))
+add_cellar(db,"Home","Einzelflaschen","A-24")
+print("SQLite: lettered wall settings, unique row/column positions and released slots passed.")

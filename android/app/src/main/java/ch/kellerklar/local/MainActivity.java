@@ -432,24 +432,29 @@ public final class MainActivity extends Activity {
             int n=0;for(Bottle b:r.occupied(stock))if(b!=null)n++;
             choices.add(r);labels.add(r.cellar+" · "+r.rack+" · "+n+"/"+(r.rows*r.cols));
         }
+        labels.add("+ Regalwand A–L / 01–24 (288 Plätze)");
         labels.add("+ Einzelregal / Modul konfigurieren");labels.add("+ Sechs identische Module A–F anlegen");
         new AlertDialog.Builder(this).setTitle("Einzelflaschenregale").setItems(labels.toArray(new String[0]),(d,w)->{
-            if(w<choices.size())rackView(choices.get(w));else rackConfig(null,w==choices.size()+1);
+            if(w<choices.size())rackView(choices.get(w));
+            else if(w==choices.size())rackConfig(null,false,true);
+            else rackConfig(null,w==choices.size()+2,false);
         }).setNegativeButton("Schliessen",null).show();
     }
-    private void rackConfig(RackLayout existing,boolean six){
+    private void rackConfig(RackLayout existing,boolean six){rackConfig(existing,six,false);}
+    private void rackConfig(RackLayout existing,boolean six,boolean wall){
         LinearLayout body=vertical();body.setPadding(dp(20),dp(8),dp(20),dp(8));ScrollView scroll=new ScrollView(this);scroll.addView(body);
         int text=InputType.TYPE_CLASS_TEXT,number=InputType.TYPE_CLASS_NUMBER;
         String defaultCellar=selectedCellar==null?cellarNames().first():selectedCellar;
         EditText cellar=field(body,"Keller",existing==null?defaultCellar:existing.cellar,text);
-        EditText name=field(body,six?"Regalname vor Modulbuchstaben":"Regalname / Modul",existing==null?(six?"Einzelflaschen":"A"):existing.rack,text);
-        EditText rows=field(body,"Reihen von oben nach unten",existing==null?(six?"4":""):str(existing.rows),number);
-        EditText cols=field(body,"Spalten von links nach rechts",existing==null?(six?"12":""):str(existing.cols),number);
-        EditText prefix=six?null:field(body,"Platzpräfix (z. B. A- oder leer)",existing==null?"A-":existing.prefix,text);
-        CheckBox coords=new CheckBox(this);coords.setText("Reihe–Spalte statt fortlaufender Nummer");coords.setChecked(existing!=null&&existing.coordinate);body.addView(coords);
+        EditText name=field(body,six?"Regalname vor Modulbuchstaben":"Regalname / Modul",existing==null?(six||wall?"Einzelflaschen":"A"):existing.rack,text);
+        EditText rows=field(body,"Reihen von oben nach unten",existing==null?(wall?"12":six?"12":""):str(existing.rows),number);
+        EditText cols=field(body,"Spalten von links nach rechts",existing==null?(wall?"24":six?"4":""):str(existing.cols),number);
+        EditText prefix=six?null:field(body,"Platzpräfix (z. B. A- oder leer)",existing==null?(wall?"":"A-"):existing.prefix,text);
+        Spinner numbering=spinner(body,"Nummerierung",Arrays.asList("Fortlaufend (01, 02 …)","Reihe–Spalte (01-01 …)","Buchstabenreihe (A-01 …)"),existing!=null?existing.mode:wall?RackLayout.LETTER_ROW:RackLayout.SEQUENTIAL);
+        if(wall)body.addView(label("A–L von oben nach unten, 01–24 von links nach rechts. Sechs physische Module mit je vier Positionen pro Reihe.",13,MUTED,false));
         if(existing!=null){cellar.setEnabled(false);name.setEnabled(false);}
         body.addView(label("Zuerst oben links, dann zeilenweise. Nur die Regalansicht wird konfiguriert; bestehende Lagerorte werden nicht umbenannt.",13,MUTED,false));
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(six?"Sechs Module anlegen":"Modul konfigurieren").setView(scroll)
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(wall?"Regalwand einrichten":six?"Sechs Module anlegen":"Regal konfigurieren").setView(scroll)
             .setNegativeButton("Abbrechen",null).setPositiveButton("Speichern",null).create();
         dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             try{
@@ -459,10 +464,10 @@ public final class MainActivity extends Activity {
                     for(char letter='A';letter<='F';letter++){
                         String rack=val(name).trim()+" "+letter;
                         if(findRack(val(cellar),rack)!=null)throw new IllegalArgumentException("Modul "+rack+" bereits vorhanden.");
-                        configs.add(new RackLayout(val(cellar),rack,r,c,letter+"-",coords.isChecked()));
+                        configs.add(new RackLayout(val(cellar),rack,r,c,letter+"-",numbering.getSelectedItemPosition()));
                     }
                 }else{
-                    RackLayout layout=new RackLayout(val(cellar),val(name),r,c,val(prefix),coords.isChecked());
+                    RackLayout layout=new RackLayout(val(cellar),val(name),r,c,val(prefix),numbering.getSelectedItemPosition());
                     if(existing==null&&findRack(layout.cellar,layout.rack)!=null)throw new IllegalArgumentException("Regal bereits eingerichtet; öffne es und wähle Konfigurieren.");
                     configs.add(layout);
                 }
@@ -475,7 +480,8 @@ public final class MainActivity extends Activity {
              catch(Exception e){error(e.getMessage());}
         }));dialog.show();
     }
-    private void rackView(RackLayout layout){
+    private void rackView(RackLayout layout){rackView(layout,layout.mode==RackLayout.LETTER_ROW);}
+    private void rackView(RackLayout layout,boolean compact){
         List<Bottle> stock=db.list();Bottle[] occupied=layout.occupied(stock);
         LinearLayout panel=vertical();panel.setPadding(dp(8),dp(6),dp(8),dp(8));
         int used=0;for(Bottle b:occupied)if(b!=null)used++;
@@ -484,6 +490,8 @@ public final class MainActivity extends Activity {
         int free=layout.firstFree(stock);
         Button nextButton=free<0?null:button("Nächster freier Platz · "+layout.slot(free),true,()->{});
         if(nextButton!=null){gap(panel,8);panel.addView(nextButton,new LinearLayout.LayoutParams(-1,dp(48)));}
+        Button viewMode=layout.mode==RackLayout.LETTER_ROW?button(compact?"Etikettenfotos anzeigen":"Gesamte Regalwand anzeigen",false,()->{}):null;
+        if(viewMode!=null)panel.addView(viewMode,new LinearLayout.LayoutParams(-1,dp(48)));
         // Each compartment uses shading and depth plus the actual saved label photo.
         HorizontalScrollView hscroll=new HorizontalScrollView(this);ScrollView vscroll=new ScrollView(this);
         LinearLayout grid=vertical();grid.setPadding(dp(5),dp(5),dp(5),dp(5));grid.setBackground(rounded(0xff76543d,6));
@@ -492,10 +500,11 @@ public final class MainActivity extends Activity {
             .setNegativeButton("Übersicht",null).setNeutralButton("Konfigurieren",(d,w)->rackConfig(layout,false))
             .setPositiveButton("Module",(d,w)->rackMenu()).create();
         if(nextButton!=null)nextButton.setOnClickListener(v->{dialog.dismiss();intakeAt(layout,free);});
+        if(viewMode!=null)viewMode.setOnClickListener(v->{dialog.dismiss();rackView(layout,!compact);});
         // A contiguous miniature wall for neighbouring modules; tap to open the readable compartment view.
         List<RackLayout> neighbours=new ArrayList<>();
         for(RackLayout r:db.racks())if(Bottle.matchesValue(r.cellar,layout.cellar))neighbours.add(r);
-        if(neighbours.size()>1){
+        if(neighbours.size()>1&&!compact){
             HorizontalScrollView wallScroll=new HorizontalScrollView(this);LinearLayout wall=horizontal();wall.setPadding(dp(2),dp(3),dp(2),dp(3));wallScroll.addView(wall);
             for(RackLayout r:neighbours){
                 LinearLayout module=vertical();module.setPadding(dp(4),dp(3),dp(4),dp(3));
@@ -515,7 +524,29 @@ public final class MainActivity extends Activity {
             }
             panel.addView(wallScroll,2,new LinearLayout.LayoutParams(-1,-2));
         }
-        for(int row=0;row<layout.rows;row++){
+        if(compact){
+            grid.setBackground(rounded(0xff45352c,6));
+            int available=(int)(getResources().getDisplayMetrics().widthPixels/getResources().getDisplayMetrics().density)-55;
+            int width=Math.max(13,Math.min(28,(available-32-layout.cols/4*2)/layout.cols));
+            LinearLayout header=horizontal();grid.addView(header);
+            header.addView(label("",11,WHITE,true),new LinearLayout.LayoutParams(dp(24),dp(24)));
+            for(int col=0;col<layout.cols;col++){
+                TextView c=label(String.format(Locale.ROOT,"%02d",col+1),9,WHITE,true);c.setGravity(android.view.Gravity.CENTER);
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(width),dp(24));if(col>0&&col%4==0)lp.setMarginStart(dp(2));header.addView(c,lp);
+            }
+            for(int row=0;row<layout.rows;row++){
+                LinearLayout line=horizontal();grid.addView(line);TextView letter=label(String.valueOf((char)('A'+row)),13,WHITE,true);letter.setGravity(android.view.Gravity.CENTER);
+                line.addView(letter,new LinearLayout.LayoutParams(dp(24),dp(31)));
+                for(int col=0;col<layout.cols;col++){
+                    final int i=row*layout.cols+col;Bottle b=occupied[i];
+                    TextView cell=label(b==null?"·":"●",14,b==null?0xff846b51:0xffe5efc8,true);
+                    cell.setGravity(android.view.Gravity.CENTER);GradientDrawable tile=rounded(b==null?0xffd9c5a5:0xff375a41,2);tile.setStroke(dp(1),0xff45352c);cell.setBackground(tile);
+                    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(width),dp(31));if(col>0&&col%4==0)lp.setMarginStart(dp(2));line.addView(cell,lp);
+                    cell.setContentDescription(layout.slot(i)+(b==null?", frei":", "+b.name));cell.setFocusable(true);cell.setOnClickListener(v->{dialog.dismiss();if(b==null)intakeAt(layout,i);else form(b);});
+                }
+            }
+            grid.addView(label("● Belegt    · Frei",12,WHITE,false));
+        }else for(int row=0;row<layout.rows;row++){
             LinearLayout line=horizontal();grid.addView(line);
             for(int col=0;col<layout.cols;col++){
                 int i=row*layout.cols+col;Bottle b=occupied[i];
@@ -1144,7 +1175,7 @@ public final class MainActivity extends Activity {
                     if(b.sharedSlot)throw new IllegalArgumentException("Dieses Regal ist als Einzelplatzregal eingerichtet.");
                     int start=configured.index(b.slot);
                     if(start<0)throw new IllegalArgumentException("Dieser Platz liegt ausserhalb des konfigurierten Moduls.");
-                    if(start+count>configured.rows*configured.cols||configured.coordinate&&count>1)
+                    if(start+count>configured.rows*configured.cols)
                         throw new IllegalArgumentException("Für mehrere Flaschen fortlaufende freie Einzelplätze verwenden.");
                 }
                 ArrayList<Bottle> batches=new ArrayList<>();ArrayList<Integer> quantities=new ArrayList<>();

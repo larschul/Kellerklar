@@ -93,11 +93,19 @@ final class CellarDb extends SQLiteOpenHelper {
         if(batches.isEmpty() || batches.size()!=quantities.size() || batches.size()>21)
             throw new IllegalArgumentException("Ungültige Jahrgangsliste.");
         int total=0;
+        List<RackLayout> layouts=racks();
+        RackLayout[] assigned=new RackLayout[batches.size()];
+        int[] starts=new int[batches.size()];
         for(int j=0;j<batches.size();j++){
             Bottle b=batches.get(j);int quantity=quantities.get(j);
             if(quantity<1||quantity>200||(b.id!=0&&(quantity!=1||batches.size()!=1)))
                 throw new IllegalArgumentException("Ungültige Anzahl.");
-            b.validate();b.storageSlot(quantity-1);
+            b.validate();
+            for(RackLayout layout:layouts)if(Bottle.matchesValue(b.cellar,layout.cellar)&&Bottle.matchesValue(b.rack,layout.rack)){
+                if(b.sharedSlot)throw new IllegalArgumentException("Dieses Regal hat nur Einzelplätze.");
+                assigned[j]=layout;starts[j]=layout.startIndex(b.slot,quantity);break;
+            }
+            if(assigned[j]==null)b.storageSlot(quantity-1);
             if(batches.size()>1 && (!b.sharedSlot||!Bottle.normalize(b.cellar).equals(Bottle.normalize(batches.get(0).cellar))||!Bottle.normalize(b.rack).equals(Bottle.normalize(batches.get(0).rack))
                 ||!Bottle.normalize(b.slot).equals(Bottle.normalize(batches.get(0).slot))))
                 throw new IllegalArgumentException("Mehrere Jahrgänge benötigen dasselbe Grossfach.");
@@ -111,7 +119,7 @@ final class CellarDb extends SQLiteOpenHelper {
                 Bottle b=batches.get(j);String first=b.slot;
                 try{
                     for(int i=0;i<quantities.get(j);i++){
-                        b.slot=b.sharedSlot?first:Bottle.batchSlot(first,i);
+                        b.slot=assigned[j]!=null?assigned[j].slot(starts[j]+i):b.sharedSlot?first:Bottle.batchSlot(first,i);
                         ContentValues v=values(b);
                         if(j==0&&picture!=null)v.put("photo",picture);
                         long id;
@@ -217,7 +225,7 @@ final class CellarDb extends SQLiteOpenHelper {
     private static ContentValues rackValues(RackLayout r){
         ContentValues v=new ContentValues();v.put("cellar",r.cellar);v.put("rack",r.rack);
         v.put("cellarKey",Bottle.normalize(r.cellar));v.put("rackKey",Bottle.normalize(r.rack));
-        v.put("rows",r.rows);v.put("cols",r.cols);v.put("prefix",r.prefix);v.put("coordinate",r.coordinate?1:0);return v;
+        v.put("rows",r.rows);v.put("cols",r.cols);v.put("prefix",r.prefix);v.put("coordinate",r.mode);return v;
     }
     void saveRacks(List<RackLayout> racks){
         SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
@@ -230,7 +238,7 @@ final class CellarDb extends SQLiteOpenHelper {
     List<RackLayout> racks(){
         ArrayList<RackLayout> result=new ArrayList<>();
         try(Cursor c=getReadableDatabase().query("rack_layouts",null,null,null,null,null,"cellar COLLATE NOCASE,rack COLLATE NOCASE")){
-            while(c.moveToNext())result.add(new RackLayout(string(c,"cellar"),string(c,"rack"),integer(c,"rows"),integer(c,"cols"),string(c,"prefix"),integer(c,"coordinate")==1));
+            while(c.moveToNext())result.add(new RackLayout(string(c,"cellar"),string(c,"rack"),integer(c,"rows"),integer(c,"cols"),string(c,"prefix"),integer(c,"coordinate")));
         }return result;
     }
     void consume(long id) {
@@ -275,9 +283,9 @@ final class CellarDb extends SQLiteOpenHelper {
         }
         return result;
     }
-    // Version 7 adds label data provenance; older backups remain readable.
+    // Version 8 adds lettered rows; older backups remain readable.
     void exportBackup(Writer out) throws Exception {
-        out.write("{\"format\":\"kellerklar-local\",\"version\":7,\"bottles\":[");
+        out.write("{\"format\":\"kellerklar-local\",\"version\":8,\"bottles\":[");
         boolean first=true;
         for(Bottle b:list()) {
             ContentValues v=values(b); JSONObject row=new JSONObject();
@@ -400,15 +408,15 @@ final class CellarDb extends SQLiteOpenHelper {
                             String k=data.nextName();if(row.has(k))throw new IllegalArgumentException("Doppeltes Regalfeld.");
                             row.put(k,data.nextString());
                         }data.endObject();
-                        String mode=row.getString("coordinate");if(!mode.equals("0")&&!mode.equals("1"))throw new IllegalArgumentException("Ungültige Regalnummerierung.");
-                        RackLayout r=new RackLayout(row.getString("cellar"),row.getString("rack"),row.getInt("rows"),row.getInt("cols"),row.getString("prefix"),mode.equals("1"));
+                        String mode=row.getString("coordinate");if(!mode.equals("0")&&!mode.equals("1")&&!mode.equals("2"))throw new IllegalArgumentException("Ungültige Regalnummerierung.");
+                        RackLayout r=new RackLayout(row.getString("cellar"),row.getString("rack"),row.getInt("rows"),row.getInt("cols"),row.getString("prefix"),Integer.parseInt(mode));
                         db.insertOrThrow("rack_layouts",null,rackValues(r));
                     }data.endArray();break;
                 default: data.skipValue();
                 }
             }
             data.endObject();
-            if(data.peek()!=JsonToken.END_DOCUMENT||!rowsSeen||!"kellerklar-local".equals(format)||(version<1||version>7)||(version>=2&&missingExtra)||(version>=3&&missingShared)||(version>=4&&missingMarket)||(version>=5&&missingCellar)||(version>=6&&(missingCritics||!racksSeen))||(version>=7&&missingSource))
+            if(data.peek()!=JsonToken.END_DOCUMENT||!rowsSeen||!"kellerklar-local".equals(format)||(version<1||version>8)||(version>=2&&missingExtra)||(version>=3&&missingShared)||(version>=4&&missingMarket)||(version>=5&&missingCellar)||(version>=6&&(missingCritics||!racksSeen))||(version>=7&&missingSource))
                 throw new IllegalArgumentException("Kein unterstütztes oder vollständiges Kellerklar-Backup.");
             db.setTransactionSuccessful(); return count;
         } finally {db.endTransaction();}
