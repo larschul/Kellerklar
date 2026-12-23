@@ -369,14 +369,15 @@ public final class MainActivity extends Activity {
         matches.sort(order.thenComparing(byName).thenComparingLong(b->b.id));
         filterButton.setText("Filter & Sortierung"+(activeFilters()==0?"":" ("+activeFilters()+")"));
         int found=matches.size();
+        LinkedHashMap<List<Object>,List<Bottle>> grouped=new LinkedHashMap<>();
+        for(Bottle b:matches)grouped.computeIfAbsent(b.groupKey(),k->new ArrayList<>()).add(b);
+        List<List<Bottle>> cards=new ArrayList<>(grouped.values());
+        if(found>0)addButton(list,"Mehrere Weine bearbeiten",false,()->selectBulk(cards));
         if(!history&&query.trim().isEmpty()&&activeFilters()==0&&found>0)priorityOverview(now,matches);
         else if(!history&&maturityFilter!=0){
             addButton(list,"Trinkpriorität zurücksetzen",false,()->{maturityFilter=0;visibleLimit=80;showResults();});gap(list,8);
         }
         list.addView(label(found+" "+(found==1?"Flasche":"Flaschen"),14,MUTED,true));gap(list,8);
-        LinkedHashMap<List<Object>,List<Bottle>> grouped=new LinkedHashMap<>();
-        for(Bottle b:matches)grouped.computeIfAbsent(b.groupKey(),k->new ArrayList<>()).add(b);
-        List<List<Bottle>> cards=new ArrayList<>(grouped.values());
         for(int i=0;i<Math.min(cards.size(),visibleLimit);i++) {
             List<Bottle> group=cards.get(i);Bottle b=group.get(0);LinearLayout card=vertical();card.setPadding(dp(14),dp(12),dp(14),dp(12));card.setBackground(rounded(WHITE,12));
             card.addView(label((group.size()>1?group.size()+" × ":"")+b.name+(b.vintage==null?"":" · "+b.vintage),19,INK,true));
@@ -397,6 +398,115 @@ public final class MainActivity extends Activity {
         }
         if(cards.size()>visibleLimit)addButton(list,"Weitere "+Math.min(80,cards.size()-visibleLimit)+" Einträge anzeigen",false,()->{visibleLimit+=80;showResults();});
         if(found==0){gap(list,24);list.addView(label(query.trim().isEmpty()&&activeFilters()==0?(history?"Noch keine getrunkenen Flaschen.":"Dein Keller ist noch leer. Erfasse die erste Flasche."):"Keine passenden Flaschen.",16,MUTED,false));}
+    }
+    private String bulkLabel(List<Bottle> group){
+        Bottle b=group.get(0);
+        return (group.size()>1?group.size()+" × ":"")+b.name+" · "+(b.vintage==null?"NV":b.vintage)
+            +(b.producer.isEmpty()?"":" · "+b.producer)+"\n"+b.cellar+(b.rack.isEmpty()?"":" · "+b.rack+" / "+b.slot)
+            +(b.bottleMl==null?"":" · "+b.bottleMl+" ml");
+    }
+    private void selectBulk(List<List<Bottle>> cards){
+        // Selection covers the filtered results, not just the first page of cards.
+        String[] names=new String[cards.size()];
+        boolean[] selected=new boolean[cards.size()];
+        for(int i=0;i<cards.size();i++)names[i]=bulkLabel(cards.get(i));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Weine auswählen")
+            .setMultiChoiceItems(names,selected,(d,w,on)->selected[w]=on)
+            .setNegativeButton("Abbrechen",null)
+            .setNeutralButton("Alle / keine",null)
+            .setPositiveButton("Weiter",null).create();
+        dialog.setOnShowListener(d->{
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
+                boolean all=true;for(boolean on:selected)all&=on;
+                Arrays.fill(selected,!all);
+                for(int i=0;i<selected.length;i++)dialog.getListView().setItemChecked(i,selected[i]);
+            });
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                ArrayList<List<Bottle>> groups=new ArrayList<>();
+                for(int i=0;i<selected.length;i++)if(selected[i])groups.add(cards.get(i));
+                if(groups.isEmpty()){error("Bitte mindestens einen Wein auswählen.");return;}
+                if(groups.size()>100){error("Bitte maximal 100 Einträge gleichzeitig bearbeiten. Nutze bei Bedarf die Filter.");return;}
+                dialog.dismiss();chooseBulkFields(groups);
+            });
+        });dialog.show();
+    }
+    private void chooseBulkFields(List<List<Bottle>> groups){
+        int count=0;for(List<Bottle> group:groups)count+=group.size();
+        new AlertDialog.Builder(this).setTitle(groups.size()+" Einträge · "+count+" Flaschen")
+            .setItems(new String[]{"Kaufpreise & Degustationsnotizen","Marktpreise"},(d,w)->{
+                if(w==0)bulkDetails(groups);else bulkMarkets(groups);
+            }).setNegativeButton("Abbrechen",null).show();
+    }
+    private void commonValue(List<EditText> targets,boolean price){
+        LinearLayout body=vertical();body.setPadding(dp(20),dp(8),dp(20),dp(8));
+        EditText input=field(body,price?"Kaufpreis pro Flasche (CHF)":"Gemeinsame Degustationsnotiz","",
+            price?InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL:InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        body.addView(label("Ersetzt dieses Feld bei allen ausgewählten Einträgen im Entwurf. Leeres Feld löscht den Wert. Erst Speichern übernimmt die Änderungen.",13,MUTED,false));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(price?"Gleicher Kaufpreis für alle":"Gleiche Notiz für alle")
+            .setView(body).setNegativeButton("Abbrechen",null).setPositiveButton("Übernehmen",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            try{
+                String value=price?Bottle.price(Bottle.cents(val(input))):Bottle.cleanNotes(val(input));
+                for(EditText target:targets)target.setText(value);
+                dialog.dismiss();
+            }catch(Exception e){input.setError(e.getMessage());}
+        }));dialog.show();
+    }
+    private void bulkDetails(List<List<Bottle>> groups){
+        ScrollView scroll=new ScrollView(this);LinearLayout body=vertical();body.setPadding(dp(16),dp(8),dp(16),dp(8));scroll.addView(body);
+        ArrayList<EditText> prices=new ArrayList<>(),notes=new ArrayList<>();
+        body.addView(label("Pro Eintrag bearbeiten oder einen gemeinsamen Wert übernehmen. Bestehende Angaben bleiben erhalten, solange du sie nicht änderst.",14,MUTED,false));
+        addButton(body,"Gleichen Kaufpreis für alle setzen",false,()->commonValue(prices,true));
+        addButton(body,"Gleiche Degustationsnotiz für alle setzen",false,()->commonValue(notes,false));
+        for(List<Bottle> group:groups){
+            Bottle b=group.get(0);gap(body,16);body.addView(label(bulkLabel(group),16,WINE,true));
+            prices.add(priceDialogField(body,"Kaufpreis pro Flasche (CHF)",Bottle.price(b.priceCents),InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL));
+            EditText note=field(body,"Degustationsnotiz",b.notes,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+            note.setMinLines(2);note.setGravity(android.view.Gravity.TOP);notes.add(note);
+        }
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Mehrfachbearbeitung").setView(scroll)
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Speichern",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            try{
+                ArrayList<Long> values=new ArrayList<>();ArrayList<String> texts=new ArrayList<>();
+                for(int i=0;i<groups.size();i++){
+                    values.add(Bottle.cents(val(prices.get(i))));texts.add(Bottle.cleanNotes(val(notes.get(i))));
+                }
+                db.updateDetails(groups,values,texts);dialog.dismiss();home();
+                Toast.makeText(this,"Änderungen gespeichert",Toast.LENGTH_SHORT).show();
+            }catch(Exception e){error(e.getMessage());}
+        }));dialog.show();
+    }
+    private void bulkMarkets(List<List<Bottle>> groups){
+        ScrollView scroll=new ScrollView(this);LinearLayout body=vertical();body.setPadding(dp(16),dp(8),dp(16),dp(8));scroll.addView(body);
+        body.addView(label("Marktwerte je Jahrgang und Flaschengrösse erfassen. Kaufpreis und Degustationsnotizen bleiben unverändert.",14,MUTED,false));
+        ArrayList<EditText[]> fields=new ArrayList<>();
+        int number=InputType.TYPE_CLASS_NUMBER,decimal=number|InputType.TYPE_NUMBER_FLAG_DECIMAL;
+        for(List<Bottle> group:groups){
+            Bottle b=group.get(0);gap(body,16);body.addView(label(bulkLabel(group),16,WINE,true));
+            EditText size=priceDialogField(body,"Flaschengrösse (ml)",str(b.bottleMl),number);
+            EditText low=priceDialogField(body,"Tiefstes Angebot (CHF / Fl.)",Bottle.price(b.marketLowCents),decimal);
+            EditText market=priceDialogField(body,"Marktwert (CHF / Fl.)",Bottle.price(b.marketValueCents),decimal);
+            EditText source=priceDialogField(body,"Quelle / Händler",b.marketSource,InputType.TYPE_CLASS_TEXT);
+            EditText date=priceDialogField(body,"Preisdatum (JJJJ-MM-TT, leer = heute)",b.marketAsOf,InputType.TYPE_CLASS_DATETIME|InputType.TYPE_DATETIME_VARIATION_DATE);
+            fields.add(new EditText[]{size,low,market,source,date});
+        }
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Marktpreise bearbeiten").setView(scroll)
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Speichern",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            try{
+                ArrayList<List<Bottle>> changed=new ArrayList<>();ArrayList<Bottle> values=new ArrayList<>();
+                for(int i=0;i<groups.size();i++){
+                    Bottle b=groups.get(i).get(0);EditText[] f=fields.get(i);
+                    if(val(f[0]).equals(str(b.bottleMl))&&val(f[1]).equals(Bottle.price(b.marketLowCents))
+                        &&val(f[2]).equals(Bottle.price(b.marketValueCents))&&val(f[3]).equals(b.marketSource)&&val(f[4]).equals(b.marketAsOf))continue;
+                    Bottle value=b.additionalVintage(b.vintage);readMarket(value,f[0],f[1],f[2],f[3],f[4]);value.validate();
+                    changed.add(groups.get(i));values.add(value);
+                }
+                if(!changed.isEmpty())db.updateMarkets(changed,values);
+                dialog.dismiss();home();Toast.makeText(this,"Marktpreise gespeichert",Toast.LENGTH_SHORT).show();
+            }catch(Exception e){error(e.getMessage());}
+        }));dialog.show();
     }
     private int priorityColor(Bottle b,int year){
         switch(b.drinkingPriority(year)){case 0:return URGENT;case 1:return SOON;case 2:return READY;default:return MUTED;}
@@ -437,15 +547,17 @@ public final class MainActivity extends Activity {
         ArrayList<String> actions=new ArrayList<>();
         actions.add("Eine Flasche bearbeiten");
         actions.add("Marktpreise für alle "+group.size()+" Flaschen");
+        actions.add("Kaufpreis & Degustationsnotizen für alle "+group.size()+" Flaschen");
         if(!b.consumed){actions.add("Eine Flasche entnehmen");actions.add("Weitere Flaschen dieses Weins erfassen");actions.add("Trinkfenster für alle "+group.size()+" Flaschen");}
         new AlertDialog.Builder(this).setTitle(group.size()+" × "+b.name+" "+str(b.vintage))
             .setItems(actions.toArray(new String[0]),(d,w)->{
                 if(w==0)form(b);
                 else if(w==1)groupMarketDialog(group);
-                else if(w==2)new AlertDialog.Builder(this).setTitle("Eine Flasche entnehmen?")
+                else if(w==2)bulkDetails(java.util.Collections.singletonList(group));
+                else if(w==3)new AlertDialog.Builder(this).setTitle("Eine Flasche entnehmen?")
                     .setMessage("Eine Flasche wird als getrunken markiert. Die übrigen bleiben im Bestand.")
                     .setNegativeButton("Abbrechen",null).setPositiveButton("Entnehmen",(a,c)->{db.consume(b.id);home();}).show();
-                else if(w==3)form(b.additionalVintage(b.vintage));
+                else if(w==4)form(b.additionalVintage(b.vintage));
                 else groupMaturityDialog(group);
             }).setNegativeButton("Schliessen",null).show();
     }
@@ -653,8 +765,8 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("Löschen",(d,w)->{db.delete(bottle.id);home();}).show());
         }
         gap(root,8);
-        if(bottle.id==0)pair(root,button("Speichern",true,()->save.run(false)),button("Speichern & weiter",true,()->save.run(true)));
-        else addButton(root,"Speichern",true,()->save.run(false));
+        if(bottle.id==0)pair(root,button("Speichern & weiter",true,()->save.run(false)),button("Speichern + neue Flasche",false,()->save.run(true)));
+        else addButton(root,"Speichern & weiter",true,()->save.run(false));
         addButton(root,"Zurück zur Übersicht",false,this::confirmBack);
         root.setFocusableInTouchMode(true);root.requestFocus();
     }

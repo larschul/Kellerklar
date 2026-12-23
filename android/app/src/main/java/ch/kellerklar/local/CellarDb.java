@@ -120,6 +120,43 @@ final class CellarDb extends SQLiteOpenHelper {
             db.setTransactionSuccessful();return firstId;
         }finally{db.endTransaction();}
     }
+    /** Update only price and/or notes; all other fields and photos remain untouched. */
+    void updateDetails(List<List<Bottle>> groups,List<Long> prices,List<String> notes) {
+        if(groups.isEmpty()||groups.size()!=prices.size()||groups.size()!=notes.size())
+            throw new IllegalArgumentException("Ungültige Bearbeitungsliste.");
+        // Validate the complete batch before opening a transaction.
+        HashSet<Long> ids=new HashSet<>();
+        ArrayList<ContentValues> patches=new ArrayList<>();
+        for(int i=0;i<groups.size();i++){
+            List<Bottle> group=groups.get(i);
+            if(group.isEmpty())throw new IllegalArgumentException("Leere Weinauswahl.");
+            Long price=prices.get(i);
+            if(price!=null&&(price<0||price>99999999999L))throw new IllegalArgumentException("Ungültiger Kaufpreis.");
+            String note=Bottle.cleanNotes(notes.get(i));
+            Bottle sample=group.get(0);
+            ContentValues patch=new ContentValues();
+            if(!java.util.Objects.equals(price,sample.priceCents))patch.put("priceCents",price);
+            if(!java.util.Objects.equals(note,sample.notes))patch.put("notes",note);
+            for(Bottle b:group){
+                if(b.id<=0||!ids.add(b.id)||!sample.groupKey().equals(b.groupKey()))
+                    throw new IllegalArgumentException("Ungültige oder doppelte Flaschenauswahl.");
+            }
+            patches.add(patch);
+        }
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+        try{
+            for(int i=0;i<groups.size();i++){
+                ContentValues patch=patches.get(i);
+                if(patch.size()==0)continue;
+                for(Bottle b:groups.get(i)){
+                    if(db.update("bottles",patch,"id=?",new String[]{Long.toString(b.id)})!=1)
+                        throw new IllegalStateException("Flasche nicht mehr gefunden. Keine Änderungen gespeichert.");
+                }
+            }
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
+
     void updateMarket(List<Bottle> group,Bottle valuation) {
         updateMarkets(java.util.Collections.singletonList(group),java.util.Collections.singletonList(valuation));
     }

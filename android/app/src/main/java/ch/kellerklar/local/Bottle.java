@@ -95,7 +95,7 @@ public final class Bottle {
         producer = clean(producer, 250); name = clean(name, 250);cellar=clean(cellar,120);
         if(cellar.isEmpty())throw new IllegalArgumentException("Bitte einen Kellernamen eingeben.");
         country = clean(country, 120); region = clean(region, 180); grapes = clean(grapes, 250); wineType = clean(wineType, 80);
-        rack = clean(rack, 120); slot = clean(slot, 120); notes = clean(notes, 10000);
+        rack = clean(rack, 120); slot = clean(slot, 120); notes = cleanNotes(notes);
         if (name.isEmpty()) throw new IllegalArgumentException("Bitte einen Weinnamen eingeben.");
         if (sharedSlot && (rack.isEmpty() || slot.isEmpty())) throw new IllegalArgumentException("Für ein Grossfach Regal und Fach angeben.");
         if (rack.isEmpty() != slot.isEmpty()) throw new IllegalArgumentException("Regal und Flaschenplatz gemeinsam angeben oder beide leer lassen.");
@@ -115,6 +115,8 @@ public final class Bottle {
             if(marketSource.isEmpty()||marketAsOf.isEmpty())throw new IllegalArgumentException("Für Marktpreise bitte Quelle und Datum angeben.");
         }else{marketSource="";marketAsOf="";}
     }
+
+    static String cleanNotes(String value) { return clean(value,10000); }
 
     private static String clean(String value, int max) {
         String v = value == null ? "" : value.trim();

@@ -13,6 +13,8 @@ public final class BottleTest {
         check(Bottle.cents("39,90")==3990);check(Bottle.cents("0")==0);check(Bottle.cents("")==null);
         invalid(()->Bottle.cents("-1"));invalid(()->Bottle.cents("1,999"));invalid(()->Bottle.cents("1e3"));
         check(Bottle.price(999L).equals("9.99"));
+        check(Bottle.cleanNotes("  Test\nNotiz  ").equals("Test\nNotiz"));
+        check(Bottle.cleanNotes("").isEmpty());invalid(()->Bottle.cleanNotes("x".repeat(10001)));
         check(Bottle.quantity("1")==1);check(Bottle.quantity("200")==200);
         invalid(()->Bottle.quantity("0"));invalid(()->Bottle.quantity("201"));invalid(()->Bottle.quantity("2.0"));
         check(Bottle.batchSlot("A-01",5).equals("A-06"));
