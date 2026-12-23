@@ -7,9 +7,12 @@ import org.json.JSONException;
 /** Import format for explicit, user-reviewed label analysis. Never guesses a vintage. */
 final class WineLabelProposal {
     final String[] fields;
-    final String source,uncertainty;
+    final String source,uncertainty,drinkFrom,drinkUntil;
     WineLabelProposal(String[] fields,String source,String uncertainty){
-        this.fields=fields;this.source=source;this.uncertainty=uncertainty;
+        this(fields,source,uncertainty,"","");
+    }
+    WineLabelProposal(String[] fields,String source,String uncertainty,String drinkFrom,String drinkUntil){
+        this.fields=fields;this.source=source;this.uncertainty=uncertainty;this.drinkFrom=drinkFrom;this.drinkUntil=drinkUntil;
     }
     static String prompt(){
         return "Analysiere das Foto eines Weinetiketts für Kellerklar. Lies Weinname/Cuvée, Produzent, Jahrgang, Flaschengrösse, Land, Region, Rebsorten und Weintyp. "

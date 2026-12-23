@@ -14,7 +14,7 @@ final class ElidCatalog {
     static final String ATTRIBUTION="Wine data powered by ELID.wine · CC BY 4.0";
     static final class Candidate {
         final String id,name,producer;
-        final double score;
+        final double score,producerScore,nameScore;
         Candidate(String id,String name,String producer,double score){this.id=id;this.name=name;this.producer=producer;this.score=score;}
         String label(){return name+(producer.isEmpty()||name.contains(producer)?"":" · "+producer)+"\nTrefferwert "+String.format(Locale.ROOT,"%.2f",score)+(score<0.75?" · unsicher":"");}
     }
@@ -28,7 +28,7 @@ final class ElidCatalog {
             if(!id.matches("[A-Za-z0-9-]+"))continue;
             String name=limited(o,"display_name",250),producer=limited(o,"producer_name",250);
             if(name.isEmpty())name=limited(o,"wine",250);if(name.isEmpty())continue;
-            result.add(new Candidate(id,name,producer,o.optDouble("score",0)));
+            result.add(new Candidate(id,name,producer,o.optDouble("score",0),o.optDouble("producer_score",0),o.optDouble("name_score",0)));
         }return result;
     }
     static WineLabelProposal parseWine(String json,String id,String knownYear)throws JSONException{
@@ -42,14 +42,23 @@ final class ElidCatalog {
         String regionDE=LabelScan.regionName(region);if(!regionDE.isEmpty())region=regionDE;
         String colour=limited(o,"colour",80),type=limited(o,"type",80),sub=limited(o,"sub_type",80);
         String style=wineType(type,colour,sub);
-        String grapes="";if(!knownYear.trim().isEmpty()){
+        String grapes="";String[] window={"",""};if(!knownYear.trim().isEmpty()){
             Integer year=Bottle.year(knownYear);JSONArray facts=o.optJSONArray("facts");if(year!=null&&facts!=null)for(int i=0;i<facts.length();i++){
-                JSONObject f=facts.optJSONObject(i);if(f!=null&&year.toString().equals(f.optString("vintage"))){grapes=limited(f,"variety_blend",250);break;}
+                JSONObject f=facts.optJSONObject(i);if(f!=null&&year.toString().equals(f.optString("vintage"))){grapes=limited(f,"variety_blend",250);window=explicitWindow(limited(f,"drinking_window",120),year);break;}
             }
         }
         return new WineLabelProposal(new String[]{name,producer,"",country,region,grapes,style,""},
             ATTRIBUTION+" · "+BASE+"/wines/"+id,
-            "Der Katalog ordnet die Weinidentität zu. Jahrgang und Flaschengrösse bitte am Etikett prüfen. Rebsorten werden nur übernommen, wenn Fakten zum eingegebenen Jahrgang vorliegen.");
+            "Der Katalog ordnet die Weinidentität zu. Jahrgang und Flaschengrösse bitte am Etikett prüfen. Rebsorten werden nur übernommen, wenn Fakten zum eingegebenen Jahrgang vorliegen.",window[0],window[1]);
+    }
+    static String[] explicitWindow(String text,int vintage){
+        // Only an explicit two-year range; no inferred duration or ambiguous prose.
+        java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?i)^\\s*(19[0-9]{2}|20[0-9]{2}|21[0-9]{2})\\s*(?:[-–—]|bis|to)\\s*(19[0-9]{2}|20[0-9]{2}|21[0-9]{2})\\s*$").matcher(text);
+        if(m.matches()){
+            int a=Integer.parseInt(m.group(1)),b=Integer.parseInt(m.group(2));
+            if(a>=vintage&&b>=a)return new String[]{m.group(1),m.group(2)};
+        }
+        return new String[]{"",""};
     }
     private static String wineType(String type,String colour,String sub){
         String all=(type+" "+colour+" "+sub).toLowerCase(Locale.ROOT);
@@ -69,7 +78,7 @@ final class ElidCatalog {
     private static String request(String path,JSONObject payload)throws Exception{
         HttpsURLConnection connection=(HttpsURLConnection)new URL(BASE+path).openConnection();
         connection.setConnectTimeout(10000);connection.setReadTimeout(12000);connection.setInstanceFollowRedirects(false);
-        connection.setRequestProperty("Accept","application/json");connection.setRequestProperty("User-Agent","Kellerklar/0.12 (+https://github.com/larschul/Kellerklar)");
+        connection.setRequestProperty("Accept","application/json");connection.setRequestProperty("User-Agent","Kellerklar/0.15 (+https://github.com/larschul/Kellerklar)");
         try{
             if(payload!=null){byte[] bytes=payload.toString().getBytes(StandardCharsets.UTF_8);connection.setRequestMethod("POST");
                 connection.setDoOutput(true);connection.setRequestProperty("Content-Type","application/json");connection.setFixedLengthStreamingMode(bytes.length);

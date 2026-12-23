@@ -8,8 +8,8 @@ android {
         applicationId 'ch.kellerklar.local'
         minSdk 26
         targetSdk 35
-        versionCode 14
-        versionName '0.14-alpha'
+        versionCode 15
+        versionName '0.15-alpha'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -22,6 +22,7 @@ android {
 dependencies {
     // Bundled Latin-script OCR, available without a runtime model download.
     implementation 'com.google.mlkit:text-recognition:16.0.1'
+    implementation 'com.google.ai.edge.litertlm:litertlm-android:0.16.0'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
 }

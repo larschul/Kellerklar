@@ -74,6 +74,10 @@ public final class MainActivity extends Activity {
     private File scanPhotoFile(){return new File(getCacheDir(),"scan-hi.jpg");}
     private File sharePhotoFile(){return new File(getCacheDir(),CameraFileProvider.SHARE);}
     private int scanToken=0;
+    private LocalVisionClient localVision;
+    private EditText scanDrinkFrom,scanDrinkUntil;
+    private java.util.concurrent.atomic.AtomicBoolean modelCancel;
+    private boolean downloadingModel=false;
     private boolean serialCapture=false;
     private Button serialButton;
     private TextView serialPlace;
@@ -135,7 +139,11 @@ public final class MainActivity extends Activity {
         }
         super.onSaveInstanceState(out);
     }
-    @Override protected void onDestroy() { db.close(); super.onDestroy(); }
+    @Override protected void onDestroy() {
+        if(localVision!=null)localVision.close();
+        if(modelCancel!=null)modelCancel.set(true);
+        db.close();super.onDestroy();
+    }
     private int dp(float n) { return Math.round(n*getResources().getDisplayMetrics().density); }
     private LinearLayout vertical() { LinearLayout v=new LinearLayout(this); v.setOrientation(LinearLayout.VERTICAL); return v; }
     private LinearLayout horizontal() { LinearLayout v=new LinearLayout(this); v.setOrientation(LinearLayout.HORIZONTAL); return v; }
@@ -229,7 +237,7 @@ public final class MainActivity extends Activity {
     }
     private void home() {
         serialCapture=false;serialButton=null;serialPlace=null;serialCellar=null;serialRack=null;serialSlot=null;
-        scanToken++; scanFields=null; sharedBox=null; extraVintageContainer=null; extraVintages.clear(); editing=false; currentBottle=null; pendingPicture=null; draftFields.clear(); draftPhoto().delete(); cameraFile().delete(); scanPhotoFile().delete(); sharePhotoFile().delete(); lastScanQuery=""; scanSource=null; base(); bottles=db.list();
+        scanToken++; scanFields=null; scanDrinkFrom=null;scanDrinkUntil=null; sharedBox=null; extraVintageContainer=null; extraVintages.clear(); editing=false; currentBottle=null; pendingPicture=null; draftFields.clear(); draftPhoto().delete(); cameraFile().delete(); scanPhotoFile().delete(); sharePhotoFile().delete(); lastScanQuery=""; scanSource=null; base(); bottles=db.list();
         root.addView(label("Kellerklar",28,WINE,true));
         gap(root,8);
         pair(root,button("+ Erfassen",true,this::newFromScope),button(selectedCellar==null?"Alle Keller":selectedCellar,false,this::cellarMenu));
@@ -350,7 +358,8 @@ public final class MainActivity extends Activity {
         if(open>0)addButton(list,"Offene Etiketten · "+open,false,()->{
             dashboard=false;history=false;query=Bottle.OPEN_LABEL_NAME;Arrays.fill(filters,null);filters[4]=dashboardRack;maturityFilter=0;home();
         });
-        pair(list,button("Essensbegleitung",false,this::foodPairing),button("Datensicherung",false,this::backupMenu));gap(list,12);
+        pair(list,button("Essensbegleitung",false,this::foodPairing),button("Datensicherung",false,this::backupMenu));gap(list,8);
+        addButton(list,"KI-Scan einrichten",false,this::aiSettings);gap(list,8);
         if(dashboardRack!=null&&!dashboardRack.isEmpty()&&selectedCellar!=null){
             RackLayout rack=findRack(selectedCellar,dashboardRack);
             if(rack!=null){int used=0;for(Bottle b:rack.occupied(bottles))if(b!=null)used++;
@@ -1053,7 +1062,7 @@ public final class MainActivity extends Activity {
     private void form(Bottle bottle,boolean restoreDraft) {
         if(bottle.id!=0)serialCapture=false;
         serialButton=null;serialPlace=null;serialCellar=null;serialRack=null;serialSlot=null;
-        scanToken++; scanFields=null; sharedBox=null; extraVintageContainer=null; addVintageButton=null; extraVintages.clear(); editing=true; currentBottle=bottle; pendingPicture=null; draftFields.clear();
+        scanToken++; scanFields=null;scanDrinkFrom=null;scanDrinkUntil=null; sharedBox=null; extraVintageContainer=null; addVintageButton=null; extraVintages.clear(); editing=true; currentBottle=bottle; pendingPicture=null; draftFields.clear();
         if(!restoreDraft){draftPhoto().delete();cameraFile().delete();scanPhotoFile().delete();sharePhotoFile().delete();lastScanQuery="";}
         base(); root.addView(label(bottle.id==0?"Flasche erfassen":"Flasche bearbeiten",25,WINE,true));
         LinearLayout body=scrollBody();
@@ -1069,13 +1078,14 @@ public final class MainActivity extends Activity {
         photoStatus=label("",14,MUTED,false);body.addView(photoStatus);
         photoPreview=new ImageView(this);photoPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
         photoPreview.setContentDescription("Etikettenfoto");body.addView(photoPreview,new LinearLayout.LayoutParams(-1,dp(180)));
+        pair(body,button("KI-Etikett analysieren",true,this::startAiScan),button("KI-Einstellungen",false,this::aiSettings));
         pair(body,button("Offline-Scan",false,()->{
             byte[] picture=labelPhoto();
             if(picture==null){error("Zuerst Etikett fotografieren oder Foto auswählen.");return;}scanPhoto(picture);
         }),button("ChatGPT-Fotoanalyse",true,this::shareLabelPhoto));
         addButton(body,"ChatGPT-Ergebnis einfügen",false,this::importChatGptLabel);
         addButton(body,"Weindatenbank abgleichen",false,()->catalogDialog(scanFields,"",val(scanFields[2])));
-        body.addView(label("Kostenfrei: Offline-Scan, Abgleich mit ELID.wine, oder Foto mit deinem vorhandenen ChatGPT-Zugang analysieren.",13,MUTED,false));
+        body.addView(label("KI: Gemma lokal oder ausdrücklich gewählte kostenlose Cloud. OCR und ChatGPT-Import bleiben als Alternativen.",13,MUTED,false));
         refreshPhoto();
         Button reuse=bottle.id==0?button("Wein-Stammdaten aus Bestand übernehmen",false,()->{}):null;
         if(reuse!=null){gap(body,8);body.addView(reuse,new LinearLayout.LayoutParams(-1,dp(48)));}
@@ -1143,6 +1153,7 @@ public final class MainActivity extends Activity {
             until=field(body,"Trinkfenster bis",str(bottle.drinkUntil),number),
             peakFrom=field(body,"Persönliches Fenster von",str(bottle.peakFrom),number),
             peakUntil=field(body,"Persönliches Fenster bis",str(bottle.peakUntil),number);
+        scanDrinkFrom=from;scanDrinkUntil=until;
         addButton(body,"Persönliches Fenster vorschlagen",false,()->{
             try {
                 Integer a=Bottle.year(val(from)),z=Bottle.year(val(until));
@@ -1337,7 +1348,7 @@ public final class MainActivity extends Activity {
         String where=val(serialRack).trim(),pos=val(serialSlot).trim();
         serialButton.setText(pendingPicture!=null?"Foto vormerken + nächste Flasche":"Serienmodus: Etikett fotografieren");
         serialPlace.setText((where.isEmpty()||pos.isEmpty()?"Zuerst freien Einzelplatz auswählen.":val(serialCellar)+" · "+where+" · "+pos)
-            +"\nNur Foto und Platz speichern; Weindaten später ergänzen.");
+            +(aiReady()?"\nKI-Treffer prüfen, dann speichern und zur nächsten Flasche.":"\nKI noch nicht eingerichtet; Foto-only bleibt möglich."));
     }
     private void serialAction(){
         if(!editing||currentBottle==null||currentBottle.id!=0||serialCellar==null)return;
@@ -1351,12 +1362,20 @@ public final class MainActivity extends Activity {
         if(pendingPicture==null){
             serialCapture=true;takePhoto();return;
         }
-        // Never infer identity, vintage or bottle size in photo-only intake.
-        // Commit photo and location atomically before advancing.
-        try{
-            Bottle b=Bottle.pendingLabel(cellar,rack,slot);
-            db.saveBatch(b,1,pendingPicture);
-        }catch(Exception e){error("Foto nicht gespeichert: "+e.getMessage());return;}
+        // Explicit photo-only fallback, never infer identity or vintage.
+        try{commitSerial(Bottle.pendingLabel(cellar,rack,slot));}
+        catch(Exception e){error(e.getMessage());}
+    }
+    private void commitSerial(Bottle b){
+        RackLayout layout=findRack(b.cellar,b.rack);
+        if(layout==null||layout.index(b.slot)<0||pendingPicture==null||sharedBox==null||sharedBox.isChecked()){
+            error("Foto und freier Einzelplatz erforderlich.");return;
+        }
+        int index=layout.index(b.slot);
+        if(layout.occupied(db.list())[index]!=null){error("Dieser Platz ist bereits belegt.");return;}
+        try{db.saveBatch(b,1,pendingPicture);}
+        catch(Exception e){error("Flasche nicht gespeichert: "+e.getMessage());return;}
+        String cellar=b.cellar,rack=b.rack;
         int next=layout.serialNext(db.list(),index);
         if(next<0){
             home();
@@ -1373,6 +1392,155 @@ public final class MainActivity extends Activity {
         return pendingPicture!=null?pendingPicture:(currentBottle!=null&&currentBottle.id!=0?db.photo(currentBottle.id):null);
     }
     private boolean scanActive(int token){return !isFinishing()&&!isDestroyed()&&editing&&token==scanToken;}
+    private android.content.SharedPreferences aiPrefs(){return getSharedPreferences("label_ai",MODE_PRIVATE);}
+    private String aiMode(){return aiPrefs().getString("mode","local");}
+    private boolean aiReady(){
+        return "local".equals(aiMode())?VisionModelStore.ready(this):
+            "cloud".equals(aiMode())&&!CloudVision.key(this).isEmpty();
+    }
+    private void aiSettings(){
+        ScrollView scroll=new ScrollView(this);LinearLayout body=vertical();body.setPadding(dp(18),dp(10),dp(18),dp(10));scroll.addView(body);
+        body.addView(label("Wähle die Fotoanalyse. Keine automatische Umschaltung zur Cloud.",14,INK,false));
+        RadioGroup modes=new RadioGroup(this);modes.setOrientation(RadioGroup.VERTICAL);
+        RadioButton local=new RadioButton(this),cloud=new RadioButton(this),ocr=new RadioButton(this);local.setId(View.generateViewId());cloud.setId(View.generateViewId());ocr.setId(View.generateViewId());
+        local.setText("Lokal · Gemma 4 E2B (Standard)");cloud.setText("Cloud · OpenRouter/free");ocr.setText("KI aus · OCR / Foto");
+        modes.addView(local);modes.addView(cloud);modes.addView(ocr);body.addView(modes);
+        modes.check("cloud".equals(aiMode())?cloud.getId():"off".equals(aiMode())?ocr.getId():local.getId());
+        body.addView(label(VisionModelStore.ready(this)?"Lokales Modell installiert.":"Lokales Modell: einmalig 2,59 GB laden (WLAN empfohlen). Mind. 8 GB RAM, ca. 3,2 GB freier Speicher. Ungetestete Geräte können langsam sein.",13,MUTED,false));
+        CheckBox catalog=new CheckBox(this);catalog.setText("ELID-Abgleich automatisch (nur Weinname, Produzent, Jahrgang senden)");catalog.setChecked(aiPrefs().getBoolean("catalog",false));body.addView(catalog);
+        EditText key=new EditText(this);key.setSingleLine(true);key.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        key.setHint(CloudVision.key(this).isEmpty()?"OpenRouter API-Schlüssel":"Schlüssel gespeichert · neuen eingeben");body.addView(key);
+        body.addView(label("Nur im Cloud-Modus wird das Etikettenfoto an OpenRouter und einen kostenlosen Modellanbieter gesendet. Anbieterregeln und Tageslimits gelten; keine kostenpflichtigen Modelle. Schlüssel bleibt verschlüsselt auf diesem Gerät.",13,MUTED,false));
+        addButton(body,"Kostenlosen Cloud-Schlüssel erstellen",false,()->{
+            try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://openrouter.ai/keys")));}
+            catch(Exception ignored){error("Öffne openrouter.ai/keys im Browser.");}
+        });
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("KI-Fotoanalyse").setView(scroll)
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Einstellungen speichern",null)
+            .setNeutralButton("Cloud-Schlüssel löschen",null).create();
+        if(!VisionModelStore.ready(this))addButton(body,"Lokales Modell herunterladen",true,()->{
+            if(downloadingModel){error("Ein Download läuft bereits.");return;}
+            aiPrefs().edit().putString("mode","local").putBoolean("catalog",catalog.isChecked()).apply();
+            dialog.dismiss();downloadLocalModel();
+        });
+        dialog.setOnShowListener(d->{
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                try{
+                    if(!val(key).trim().isEmpty())CloudVision.setKey(this,val(key));
+                    int id=modes.getCheckedRadioButtonId();String mode=id==cloud.getId()?"cloud":id==ocr.getId()?"off":"local";
+                    if("cloud".equals(mode)&&CloudVision.key(this).isEmpty()){key.setError("API-Schlüssel erforderlich");return;}
+                    aiPrefs().edit().putString("mode",mode).putBoolean("catalog",catalog.isChecked()).apply();
+                    if(!"local".equals(mode)&&localVision!=null)localVision.cancel();
+                    dialog.dismiss();Toast.makeText(this,"KI-Einstellungen gespeichert",Toast.LENGTH_SHORT).show();
+                }catch(Exception e){key.setError("Schlüssel konnte nicht gespeichert werden.");}
+            });
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
+                try{CloudVision.setKey(this,"");aiPrefs().edit().putString("mode","local").apply();dialog.dismiss();}
+                catch(Exception e){error("Cloud-Schlüssel konnte nicht gelöscht werden.");}
+            });
+        });
+        dialog.show();
+    }
+    private void downloadLocalModel(){
+        if(downloadingModel||VisionModelStore.ready(this))return;
+        android.app.ActivityManager am=(android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE);
+        android.app.ActivityManager.MemoryInfo mem=new android.app.ActivityManager.MemoryInfo();am.getMemoryInfo(mem);
+        if(mem.totalMem<7L*1024*1024*1024){error("Dieses Gerät hat weniger als etwa 8 GB RAM. Nutze die Cloud-Option.");return;}
+        new AlertDialog.Builder(this).setTitle("Gemma-Modell installieren")
+            .setMessage("2,59 GB von Hugging Face herunterladen und auf deinem Gerät speichern. Nutze WLAN. Es werden keine Etiketten hochgeladen.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Download starten",(d,w)->{
+                downloadingModel=true;modelCancel=new java.util.concurrent.atomic.AtomicBoolean(false);
+                java.util.concurrent.atomic.AtomicBoolean cancel=modelCancel;
+                ProgressDialog progress=new ProgressDialog(this);progress.setTitle("Lokales KI-Modell");progress.setMessage("Download …");
+                progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);progress.setMax(100);progress.setCancelable(true);progress.setOnCancelListener(x->cancel.set(true));progress.show();
+                new Thread(()->{
+                    String fail=null;
+                    try{VisionModelStore.download(getApplicationContext(),cancel,n->runOnUiThread(()->{if(!isDestroyed())progress.setProgress(n);}));}
+                    catch(Exception e){fail=e.getMessage();}
+                    String result=fail;
+                    runOnUiThread(()->{
+                        downloadingModel=false;modelCancel=null;if(isFinishing()||isDestroyed())return;progress.dismiss();
+                        if(result==null)Toast.makeText(this,"Lokale KI installiert. Etikett fotografieren!",Toast.LENGTH_LONG).show();
+                        else if(!cancel.get())error(result);
+                    });
+                },"model-download").start();
+            }).show();
+    }
+    private void startAiScan(){
+        byte[] picture=labelPhoto();if(picture==null){error("Zuerst Etikett fotografieren.");return;}
+        if(!aiReady()){aiSettings();return;}
+        if(scanFields==null)return;
+        byte[] hi=picture;
+        try{File f=scanPhotoFile();if(pendingPicture!=null&&f.isFile()&&f.length()<=4000000)hi=java.nio.file.Files.readAllBytes(f.toPath());}
+        catch(Exception ignored){}
+        final byte[] photo=hi;final int token=++scanToken;final String mode=aiMode();final boolean catalog=aiPrefs().getBoolean("catalog",false);
+        ProgressDialog busy=new ProgressDialog(this);busy.setTitle("Weinetikett erkennen");
+        busy.setMessage("cloud".equals(mode)?"Kostenlose Cloud-KI analysiert das Etikett …":"Lokale KI analysiert das Etikett … Beim ersten Scan wird das Modell geladen.");
+        busy.setCancelable(true);busy.setOnCancelListener(d->{scanToken++;if(localVision!=null)localVision.cancel();});busy.show();
+        if("local".equals(mode)){
+            if(localVision==null)localVision=new LocalVisionClient(this);
+            localVision.infer(photo,(raw,err)->{
+                if(!scanActive(token))return;
+                if(err!=null){busy.dismiss();visionFailure(err);return;}
+                new Thread(()->{
+                    try{WineLabelProposal p=AiLabel.parse(raw,"Gemma 4 E2B · lokal auf dem Gerät");
+                        finishAiScan(token,busy,catalog?AiLabel.enrich(p):p,null);
+                    }catch(Exception e){finishAiScan(token,busy,null,"Lokale KI konnte das Etikett nicht eindeutig lesen.");}
+                },"label-enrich").start();
+            });
+        }else{
+            String key=CloudVision.key(this);
+            new Thread(()->{
+                try{WineLabelProposal p=CloudVision.analyze(photo,key);finishAiScan(token,busy,catalog?AiLabel.enrich(p):p,null);}
+                catch(Exception e){finishAiScan(token,busy,null,e.getMessage());}
+            },"cloud-label").start();
+        }
+    }
+    private void finishAiScan(int token,ProgressDialog busy,WineLabelProposal p,String err){
+        runOnUiThread(()->{
+            if(!scanActive(token))return;busy.dismiss();refreshPhoto();
+            if(p==null){visionFailure(err==null?"Keine verlässlichen Etikettdaten.":err);return;}
+            if(serialCapture&&currentBottle!=null&&currentBottle.id==0&&pendingPicture!=null)reviewSerialAi(p);
+            else reviewLabelProposal(p);
+        });
+    }
+    private void visionFailure(String text){
+        new AlertDialog.Builder(this).setTitle("Etikett nicht erkannt").setMessage(text+" Das Foto bleibt im Entwurf. Du kannst erneut versuchen, die KI wechseln oder nur das Foto vormerken.")
+            .setNegativeButton("Foto behalten",null).setPositiveButton("KI-Einstellungen",(d,w)->aiSettings())
+            .setNeutralButton("Erneut analysieren",(d,w)->startAiScan()).show();
+    }
+    private void reviewSerialAi(WineLabelProposal p){
+        if(serialCellar==null||serialRack==null||serialSlot==null)return;
+        String[] titles={"Weinname","Produzent","Jahrgang","Land","Region","Rebsorten","Weintyp","Flaschengrösse (ml)"};
+        ScrollView view=new ScrollView(this);LinearLayout body=vertical();body.setPadding(dp(18),dp(10),dp(18),dp(10));view.addView(body);
+        body.addView(label(val(serialRack)+" · "+val(serialSlot),16,WINE,true));body.addView(label(p.source,12,MUTED,false));
+        if(!p.uncertainty.isEmpty())body.addView(label(p.uncertainty,12,MUTED,false));
+        EditText[] values=new EditText[8];
+        for(int i=0;i<8;i++){values[i]=proposal(body,titles[i],p.fields[i]);if(i==2||i==7)values[i].setInputType(InputType.TYPE_CLASS_NUMBER);}
+        CheckBox window=new CheckBox(this);
+        if(!p.drinkFrom.isEmpty()){window.setText("Katalog-Trinkfenster "+p.drinkFrom+" – "+p.drinkUntil+" übernehmen");window.setChecked(true);body.addView(window);}
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("KI-Treffer prüfen").setView(view)
+            .setNegativeButton("Abbrechen",null).setNeutralButton("Nur Foto vormerken",null).setPositiveButton("Speichern + nächste",null).create();
+        dialog.setOnShowListener(d->{
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{dialog.dismiss();serialAction();});
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                try{
+                    if(!editing||currentBottle==null||currentBottle.id!=0||!serialCapture||pendingPicture==null)return;
+                    Bottle b=new Bottle();b.cellar=val(serialCellar);b.rack=val(serialRack);b.slot=val(serialSlot);
+                    b.name=val(values[0]);b.producer=val(values[1]);b.vintage=Bottle.year(val(values[2]));
+                    b.country=val(values[3]);b.region=val(values[4]);b.grapes=val(values[5]);b.wineType=val(values[6]);b.bottleMl=Bottle.volume(val(values[7]));
+                    b.wineSource=p.source;
+                    if(b.name.trim().isEmpty()){values[0].setError("Weinname prüfen oder nur Foto vormerken");return;}
+                    boolean sameIdentity=p.fields[0].equals(b.name)&&p.fields[1].equals(b.producer)&&p.fields[2].equals(val(values[2]));
+                    if(window.isChecked()&&sameIdentity&&!p.drinkFrom.isEmpty()){b.drinkFrom=Bottle.year(p.drinkFrom);b.drinkUntil=Bottle.year(p.drinkUntil);}
+                    if(!sameIdentity&&(!p.fields[5].isEmpty()&&p.fields[5].equals(b.grapes)||window.isChecked())){
+                        error("Identität oder Jahrgang geändert: Rebsorten/Trinkfenster zuerst entfernen oder neu prüfen.");return;
+                    }
+                    b.validate();dialog.dismiss();commitSerial(b);
+                }catch(Exception e){error(e.getMessage());}
+            });
+        });dialog.show();
+    }
     private void scanPhoto(byte[] picture) {
         if(scanFields==null)return;
         final int token=++scanToken;
@@ -1463,7 +1631,13 @@ public final class MainActivity extends Activity {
                 error("Jahrgang geändert. Bitte Rebsortenvorschlag zuerst entfernen und neu prüfen.");return;
             }
             for(int i=0;i<fields.length;i++)if(!val(fields[i]).isEmpty())target[i].setText(val(fields[i]));
-            scanSource.setText(p.source);dialog.dismiss();
+            scanSource.setText(p.source);
+            if(!p.drinkFrom.isEmpty()&&scanDrinkFrom!=null&&scanDrinkUntil!=null&&
+                p.fields[0].equals(val(target[0]))&&p.fields[1].equals(val(target[1]))&&p.fields[2].equals(val(target[2]))&&
+                val(scanDrinkFrom).isEmpty()&&val(scanDrinkUntil).isEmpty()){
+                scanDrinkFrom.setText(p.drinkFrom);scanDrinkUntil.setText(p.drinkUntil);
+            }
+            dialog.dismiss();
         }));dialog.show();
     }
     private void catalogDialog(EditText[] target,String initialQuery,String year){
@@ -1668,7 +1842,9 @@ public final class MainActivity extends Activity {
                 if(uri==null)throw new IOException("Kein Foto erhalten.");
                 byte[] picture=image(uri);
                 try(FileOutputStream out=new FileOutputStream(draftPhoto())){out.write(picture);}
-                scanToken++;pendingPicture=picture;refreshPhoto();if(!serialCapture)scanPhoto(picture);
+                scanToken++;pendingPicture=picture;refreshPhoto();
+                if(aiReady())startAiScan();
+                else if(!serialCapture)scanPhoto(picture);
             }else if(uri!=null&&(request==EXPORT||request==CSV))transfer(uri,request);
             else if(uri!=null&&request==IMPORT){
                 final Uri backupUri=uri;
