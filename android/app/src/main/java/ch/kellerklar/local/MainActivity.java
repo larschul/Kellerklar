@@ -159,10 +159,56 @@ public final class MainActivity extends Activity {
         row.addView(first,left); row.addView(second,new LinearLayout.LayoutParams(0,dp(48),1)); parent.addView(row);
     }
     private EditText field(LinearLayout parent,String title,String value,int inputType) {
-        gap(parent,10); parent.addView(label(title,14,INK,true)); EditText e=new EditText(this);
-        e.setText(value); e.setTextColor(INK); e.setTextSize(16); e.setInputType(inputType);
-        e.setPadding(dp(12),dp(8),dp(12),dp(8)); e.setBackground(rounded(WHITE,8));
-        e.setMinHeight(dp(48)); parent.addView(e,new LinearLayout.LayoutParams(-1,-2)); if(editing)draftFields.add(e); return e;
+        return mountField(parent,title,value,inputType,new EditText(this));
+    }
+    private <T extends EditText> T mountField(LinearLayout parent,String title,String value,int inputType,T e){
+        gap(parent,10);parent.addView(label(title,14,INK,true));
+        e.setText(value);e.setTextColor(INK);e.setTextSize(16);e.setInputType(inputType);
+        e.setPadding(dp(12),dp(8),dp(12),dp(8));e.setBackground(rounded(WHITE,8));
+        e.setMinHeight(dp(48));parent.addView(e,new LinearLayout.LayoutParams(-1,-2));if(editing)draftFields.add(e);return e;
+    }
+    private final class SuggestionAdapter extends ArrayAdapter<String>{
+        private final List<String> all;
+        SuggestionAdapter(List<String> values){
+            super(MainActivity.this,android.R.layout.simple_dropdown_item_1line,new ArrayList<>(values));
+            all=new ArrayList<>(values);
+        }
+        private final Filter filter=new Filter(){
+            @Override protected FilterResults performFiltering(CharSequence constraint){
+                FilterResults result=new FilterResults();List<String> matches=StemSuggestions.matching(all,constraint==null?"":constraint.toString());
+                result.values=matches;result.count=matches.size();return result;
+            }
+            @SuppressWarnings("unchecked")
+            @Override protected void publishResults(CharSequence constraint,FilterResults result){
+                setNotifyOnChange(false);clear();if(result.values!=null)addAll((List<String>)result.values);notifyDataSetChanged();
+            }
+        };
+        @Override public Filter getFilter(){return filter;}
+    }
+    private void setSuggestions(AutoCompleteTextView field,List<String> suggestions){
+        SuggestionAdapter adapter=new SuggestionAdapter(suggestions);
+        field.setAdapter(adapter);field.setThreshold(1);
+        field.setOnClickListener(v->{
+            if(emptySuggestionToken(field)&&field.hasFocus()&&!suggestions.isEmpty()){
+                adapter.getFilter().filter("",count->{if(field.hasFocus()&&emptySuggestionToken(field)&&count>0)field.showDropDown();});
+            }
+        });
+    }
+    private boolean emptySuggestionToken(AutoCompleteTextView field){
+        String text=field.getText().toString();
+        if(!(field instanceof MultiAutoCompleteTextView))return text.trim().isEmpty();
+        int end=field.getSelectionEnd();if(end<0)return false;
+        int start=text.lastIndexOf(',',Math.max(-1,end-1))+1;
+        return text.substring(start,end).trim().isEmpty();
+    }
+    private AutoCompleteTextView suggestField(LinearLayout parent,String title,String value,int inputType,List<String> suggestions){
+        AutoCompleteTextView field=mountField(parent,title,value,inputType,new AutoCompleteTextView(this));
+        setSuggestions(field,suggestions);return field;
+    }
+    private MultiAutoCompleteTextView grapeField(LinearLayout parent,String value,int inputType,List<String> suggestions){
+        MultiAutoCompleteTextView field=mountField(parent,"Rebsorten (mit Komma trennen)",value,inputType,new MultiAutoCompleteTextView(this));
+        field.setTokenizer(new MultiAutoCompleteTextView.CommaTokenizer());
+        setSuggestions(field,suggestions);return field;
     }
     private String val(EditText e) { return e.getText().toString(); }
     private static String str(Object o) { return o==null?"":o.toString(); }
@@ -824,13 +870,26 @@ public final class MainActivity extends Activity {
         refreshPhoto();
         Button reuse=bottle.id==0?button("Wein-Stammdaten aus Bestand übernehmen",false,()->{}):null;
         if(reuse!=null){gap(body,8);body.addView(reuse,new LinearLayout.LayoutParams(-1,dp(48)));}
-        EditText name=field(body,"Weinname *",bottle.name,text), producer=field(body,"Produzent",bottle.producer,text),
-            vintage=field(body,"Jahrgang (leer bei NV)",str(bottle.vintage),number),
-            size=field(body,"Flaschengrösse (ml, z. B. 750)",bottle.id==0&&bottle.bottleMl==null?"750":str(bottle.bottleMl),number),
-            country=field(body,"Land",bottle.country,text), region=field(body,"Region",bottle.region,text),
-            grapes=field(body,"Rebsorten (optional)",bottle.grapes,text), wineType=field(body,"Weintyp (z. B. Rotwein)",bottle.wineType,text),
-            cellar=field(body,"Keller (Name, z. B. Privatkeller)",bottle.cellar,text),
-            rack=field(body,"Regal / Lagerbereich",bottle.rack,text), slot=field(body,"Platz / Fach (z. B. A-01)",bottle.slot,text);
+        List<Bottle> stems=db.list();
+        ArrayList<String> cellarChoices=new ArrayList<>(StemSuggestions.of(stems,b->b.cellar));
+        ArrayList<String> rackChoices=new ArrayList<>(StemSuggestions.of(stems,b->b.rack));
+        for(RackLayout layout:db.racks()){cellarChoices.add(layout.cellar);rackChoices.add(layout.rack);}
+        EditText name=suggestField(body,"Weinname *",bottle.name,text,StemSuggestions.of(stems,b->b.name)),
+            producer=suggestField(body,"Produzent",bottle.producer,text,StemSuggestions.of(stems,b->b.producer)),
+            vintage=suggestField(body,"Jahrgang (leer bei NV)",str(bottle.vintage),number,StemSuggestions.of(stems,b->str(b.vintage))),
+            size=suggestField(body,"Flaschengrösse (ml, z. B. 750)",bottle.id==0&&bottle.bottleMl==null?"750":str(bottle.bottleMl),number,StemSuggestions.of(stems,b->str(b.bottleMl)));
+        AutoCompleteTextView country=suggestField(body,"Land",bottle.country,text,StemSuggestions.of(stems,b->b.country)),
+            region=suggestField(body,"Region",bottle.region,text,StemSuggestions.regions(stems,bottle.country));
+        EditText grapes=grapeField(body,bottle.grapes,text,StemSuggestions.grapes(stems)),
+            wineType=suggestField(body,"Weintyp (z. B. Rotwein)",bottle.wineType,text,StemSuggestions.of(stems,b->b.wineType)),
+            cellar=suggestField(body,"Keller (Name, z. B. Privatkeller)",bottle.cellar,text,StemSuggestions.unique(cellarChoices)),
+            rack=suggestField(body,"Regal / Lagerbereich",bottle.rack,text,StemSuggestions.unique(rackChoices)),
+            slot=field(body,"Platz / Fach (z. B. A-01)",bottle.slot,text);
+        country.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence t,int start,int count,int after){}
+            public void onTextChanged(CharSequence t,int start,int before,int count){setSuggestions(region,StemSuggestions.regions(stems,t.toString()));}
+            public void afterTextChanged(Editable t){}
+        });
         scanFields=new EditText[]{name,producer,vintage,country,region};
         if(reuse!=null)reuse.setOnClickListener(v->chooseWine(name,producer,country,region,grapes,wineType));
         addButton(body,"Bestehenden Keller auswählen",false,()->{
@@ -910,7 +969,7 @@ public final class MainActivity extends Activity {
             try {
                 Bottle b=new Bottle(); b.id=bottle.id;b.consumed=bottle.consumed;
                 b.name=val(name);b.producer=val(producer);b.vintage=Bottle.year(val(vintage));
-                b.country=val(country);b.region=val(region);b.grapes=val(grapes);b.wineType=val(wineType);
+                b.country=val(country);b.region=val(region);b.grapes=StemSuggestions.cleanGrapeInput(val(grapes));b.wineType=val(wineType);
                 b.cellar=val(cellar);b.rack=val(rack);b.slot=val(slot);b.sharedSlot=sharedBox.isChecked();b.drinkFrom=Bottle.year(val(from));b.drinkUntil=Bottle.year(val(until));
                 b.peakFrom=Bottle.year(val(peakFrom));b.peakUntil=Bottle.year(val(peakUntil));
                 b.priceCents=Bottle.cents(val(price));b.notes=val(notes);b.criticReviews=CriticReviews.clean(val(criticState));

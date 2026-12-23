@@ -101,6 +101,15 @@ public final class BottleTest {
         RackLayout coords=new RackLayout("Home","A",3,4,"A-",true);check(coords.slot(4).equals("A-02-01"));
         Bottle taken=new Bottle();taken.cellar="Home";taken.rack="A";taken.slot="A-01";
         check(layout.firstFree(java.util.Arrays.asList(taken))==1);taken.consumed=true;check(layout.firstFree(java.util.Arrays.asList(taken))==0);
+        Bottle stemA=new Bottle();stemA.name="Example";stemA.producer="Domaine Étoile";stemA.country="France";stemA.region="Burgund";stemA.grapes="Pinot Noir, Chardonnay";
+        Bottle stemB=new Bottle();stemB.name="Test";stemB.producer="domaine étoile";stemB.country="Schweiz";stemB.region="Wallis";stemB.grapes="Pinot Noir / Merlot";stemB.consumed=true;
+        java.util.List<Bottle> stems=java.util.Arrays.asList(stemA,stemB);
+        check(StemSuggestions.of(stems,t->t.producer).size()==1);
+        check(StemSuggestions.matching(StemSuggestions.of(stems,t->t.producer),"etoile").size()==1);
+        check(StemSuggestions.grapes(stems).equals(java.util.Arrays.asList("Chardonnay","Merlot","Pinot Noir")));
+        check(StemSuggestions.regions(stems,"Schweiz").get(0).equals("Wallis"));
+        check(StemSuggestions.regions(stems,"Frankreich").size()==2);
+        check(StemSuggestions.cleanGrapeInput("Pinot Noir, Merlot, ").equals("Pinot Noir, Merlot"));
         System.out.println("Bottle domain checks passed: "+checks);
     }
 }
