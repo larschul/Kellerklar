@@ -228,6 +228,26 @@ public final class MainActivity extends Activity {
         field.setTokenizer(new MultiAutoCompleteTextView.CommaTokenizer());
         setSuggestions(field,suggestions);return field;
     }
+    private EditText wineTypeField(LinearLayout parent,String value,boolean draft){
+        String canonical=Bottle.wineTypeSuggestion(value);
+        String current=canonical.isEmpty()?value:canonical;
+        EditText e=draft?field(parent,"Weintyp",current,InputType.TYPE_CLASS_TEXT):proposal(parent,"Weintyp",current);
+        e.setKeyListener(null);e.setCursorVisible(false);e.setFocusable(false);e.setClickable(true);
+        e.setHint("Weintyp auswählen");
+        e.setCompoundDrawablesWithIntrinsicBounds(0,0,android.R.drawable.arrow_down_float,0);
+        e.setOnClickListener(v->{
+            ArrayList<String> options=new ArrayList<>(Arrays.asList(Bottle.WINE_TYPES));
+            String existing=val(e);
+            if(!existing.isEmpty()&&!options.contains(existing))options.add(existing); // legacy values survive until changed
+            options.add("Nicht erfasst");
+            int selected=existing.isEmpty()?options.size()-1:options.indexOf(existing);
+            new AlertDialog.Builder(this).setTitle("Weintyp wählen")
+                .setSingleChoiceItems(options.toArray(new String[0]),selected,(d,w)->{
+                    e.setText(w==options.size()-1?"":options.get(w));d.dismiss();
+                }).setNegativeButton("Abbrechen",null).show();
+        });
+        return e;
+    }
     private String val(EditText e) { return e.getText().toString(); }
     private static String str(Object o) { return o==null?"":o.toString(); }
     private LinearLayout scrollBody() {
@@ -382,7 +402,7 @@ public final class MainActivity extends Activity {
             for(Bottle b:urgent){if(!shown.add(DashboardStats.wineKey(b)))continue;if(shown.size()>3)break;
                 TextView name=label(b.name+(b.vintage==null?"":" · "+b.vintage)+" · bis "+b.drinkUntil,14,INK,true);name.setPadding(0,dp(7),0,dp(7));name.setOnClickListener(v->form(b));maturity.addView(name);}
         }
-        List<DashboardStats.Bucket> types=DashboardStats.categories(d.stock,b->b.wineType,5);
+        List<DashboardStats.Bucket> types=DashboardStats.categories(d.stock,b->b.wineType,7);
         LinearLayout type=dashboardCard(list);type.addView(label("Weintypen",20,WINE,true));gap(type,6);
         LinearLayout donutRow=horizontal();donutRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
         donutRow.addView(new DonutView(types,d.bottles),new LinearLayout.LayoutParams(dp(120),dp(130)));
@@ -1167,7 +1187,7 @@ public final class MainActivity extends Activity {
         AutoCompleteTextView country=suggestField(body,"Land",bottle.country,text,StemSuggestions.of(stems,b->b.country)),
             region=suggestField(body,"Region",bottle.region,text,StemSuggestions.regions(stems,bottle.country));
         EditText grapes=grapeField(body,bottle.grapes,text,StemSuggestions.grapes(stems)),
-            wineType=suggestField(body,"Weintyp (z. B. Rotwein)",bottle.wineType,text,StemSuggestions.of(stems,b->b.wineType)),
+            wineType=wineTypeField(body,bottle.wineType,true),
             cellar=suggestField(body,"Keller (Name, z. B. Privatkeller)",bottle.cellar,text,StemSuggestions.unique(cellarChoices)),
             rack=suggestField(body,"Regal / Lagerbereich",bottle.rack,text,StemSuggestions.unique(rackChoices)),
             slot=field(body,"Platz / Fach (z. B. A-01)",bottle.slot,text);
@@ -1618,7 +1638,7 @@ public final class MainActivity extends Activity {
         body.addView(label(p.source,12,MUTED,false));
         if(!p.uncertainty.isEmpty())body.addView(label(p.uncertainty,12,MUTED,false));
         EditText[] values=new EditText[8];
-        for(int i=0;i<8;i++){values[i]=proposal(body,titles[i],p.fields[i]);if(i==2||i==7)values[i].setInputType(InputType.TYPE_CLASS_NUMBER);}
+        for(int i=0;i<8;i++){values[i]=i==6?wineTypeField(body,p.fields[i],false):proposal(body,titles[i],p.fields[i]);if(i==2||i==7)values[i].setInputType(InputType.TYPE_CLASS_NUMBER);}
         CheckBox window=new CheckBox(this);
         if(!p.drinkFrom.isEmpty()){window.setText("Katalog-Trinkfenster "+p.drinkFrom+" – "+p.drinkUntil+" übernehmen");window.setChecked(true);body.addView(window);}
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("KI-Treffer prüfen").setView(view)
@@ -1728,7 +1748,7 @@ public final class MainActivity extends Activity {
         body.addView(label(p.source,13,WINE,true));if(!p.uncertainty.isEmpty())body.addView(label(p.uncertainty,13,MUTED,false));
         body.addView(label("Prüfe die Weinidentität. Leere Vorschläge verändern die bisherigen Angaben nicht.",14,MUTED,false));gap(body,8);
         EditText[] fields=new EditText[8];
-        for(int i=0;i<fields.length;i++){fields[i]=proposal(body,titles[i],p.fields[i]);fields[i].setHint("Bisher: "+val(target[i]));if(i==2||i==7)fields[i].setInputType(InputType.TYPE_CLASS_NUMBER);}
+        for(int i=0;i<fields.length;i++){fields[i]=i==6?wineTypeField(body,p.fields[i],false):proposal(body,titles[i],p.fields[i]);fields[i].setHint("Bisher: "+val(target[i]));if(i==2||i==7)fields[i].setInputType(InputType.TYPE_CLASS_NUMBER);}
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Weindaten prüfen").setView(view).setNegativeButton("Abbrechen",null).setPositiveButton("Übernehmen",null).create();
         dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             if(target!=scanFields){dialog.dismiss();return;}
@@ -1801,7 +1821,7 @@ public final class MainActivity extends Activity {
         EditText country=proposal(body,"Land (Vorschlag)",val(target[3]).trim().isEmpty()?scan.country:"");
         EditText region=proposal(body,"Region (Vorschlag)",val(target[4]).trim().isEmpty()?scan.region:"");
         EditText grapes=proposal(body,"Rebsorten",val(target[5]).isEmpty()?scan.grapes:"");
-        EditText type=proposal(body,"Weintyp",val(target[6]).isEmpty()?scan.wineType:"");
+        EditText type=wineTypeField(body,val(target[6]).isEmpty()?scan.wineType:"",false);
         EditText size=proposal(body,"Flaschengrösse (ml)",scan.bottleMl);size.setInputType(InputType.TYPE_CLASS_NUMBER);
         body.addView(label("Unbekannte Angaben leer lassen.",13,MUTED,false));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Etikett prüfen").setView(view)

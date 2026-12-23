@@ -12,13 +12,13 @@ final class WineLabelProposal {
         this(fields,source,uncertainty,"","");
     }
     WineLabelProposal(String[] fields,String source,String uncertainty,String drinkFrom,String drinkUntil){
-        this.fields=fields;this.source=source;this.uncertainty=uncertainty;this.drinkFrom=drinkFrom;this.drinkUntil=drinkUntil;
+        this.fields=fields.clone();this.fields[6]=Bottle.wineTypeSuggestion(this.fields[6]);this.source=source;this.uncertainty=uncertainty;this.drinkFrom=drinkFrom;this.drinkUntil=drinkUntil;
     }
     static String prompt(){
         return "Analysiere das Foto eines Weinetiketts für Kellerklar. Lies Weinname/Cuvée, Produzent, Jahrgang, Flaschengrösse, Land, Region, Rebsorten und Weintyp. "
             +"Unterscheide Produzent und Weinname. Jahrgang nur wenn aus dem Bild eindeutig (keine Gründungs- oder Abfülldaten). "
             +"Wenn nötig, recherchiere beim Produzenten oder in seriösen Weinquellen; verwende ausschliesslich bestätigte Angaben zum exakt identifizierten Wein und Jahrgang. "
-            +"Rebsorten oder Herkunft nicht raten. Jahrgang und Flaschengrösse nicht aus einem anderen Wein ableiten. Land/Region/Weintyp deutsch, Namen original. "
+            +"Rebsorten oder Herkunft nicht raten. Jahrgang und Flaschengrösse nicht aus einem anderen Wein ableiten. Land/Region/Weintyp deutsch, Namen original. Weintyp ausschliesslich Rotwein, Weisswein, Schaumwein, Rosé, Süsswein oder Portwein; ansonsten leer. "
             +"Bei unleserlichen/unsicheren Angaben leer lassen; Unsicherheit kurz nennen. Quellen-URL nur wenn wirklich verifiziert. "
             +"Antworte ausschliesslich in einem JSON-Codeblock nach diesem Schema: "
             +"{\"format\":\"kellerklar-label-v1\",\"name\":\"\",\"producer\":\"\",\"vintage\":null,\"bottleMl\":null,\"country\":\"\",\"region\":\"\",\"grapes\":\"\",\"wineType\":\"\",\"source\":\"\",\"uncertainty\":\"\"}.";
@@ -39,7 +39,7 @@ final class WineLabelProposal {
         JSONObject o=new JSONObject(s);if(!"kellerklar-label-v1".equals(o.optString("format")))throw new IllegalArgumentException("Kein Kellerklar-Etikettenformat.");
         String year=number(o,"vintage"),size=number(o,"bottleMl");Bottle.year(year);Bottle.volume(size);
         String[] fields={text(o,"name",250),text(o,"producer",250),year,text(o,"country",120),text(o,"region",180),
-            text(o,"grapes",250),text(o,"wineType",80),size};
+            text(o,"grapes",250),Bottle.wineTypeSuggestion(text(o,"wineType",80)),size};
         boolean any=false;for(String field:fields)any|=!field.isEmpty();if(!any)throw new IllegalArgumentException("Keine erkannten Weindaten vorhanden.");
         String source=text(o,"source",900);
         return new WineLabelProposal(fields,"ChatGPT-Fotoanalyse"+(source.isEmpty()?" (nicht extern belegt)":" · "+source),text(o,"uncertainty",800));

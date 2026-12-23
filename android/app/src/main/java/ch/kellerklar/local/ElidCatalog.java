@@ -62,9 +62,9 @@ final class ElidCatalog {
     }
     private static String wineType(String type,String colour,String sub){
         String all=(type+" "+colour+" "+sub).toLowerCase(Locale.ROOT);
-        if(all.contains("sparkling"))return "Schaumwein";if(all.contains("fortified"))return "Likörwein";
+        if(all.matches(".*\\b(port|porto|portwein)\\b.*"))return "Portwein";if(all.contains("sparkling"))return "Schaumwein";if(all.contains("fortified"))return "";
         if(all.contains("sweet"))return "Süsswein";if(all.contains("rosé")||all.contains("rose"))return "Rosé";
-        if(all.contains("orange"))return "Orange Wine";if(all.contains("red"))return "Rotwein";if(all.contains("white"))return "Weisswein";
+        if(all.contains("orange"))return "";if(all.contains("red"))return "Rotwein";if(all.contains("white"))return "Weisswein";
         return "";
     }
     static List<Candidate> search(String query)throws Exception{

@@ -19,6 +19,20 @@ public final class Bottle {
     }
     public String cellar=DEFAULT_CELLAR;
     public String country = "", region = "", grapes = "", wineType = "";
+    static final String[] WINE_TYPES={"Rotwein","Weisswein","Schaumwein","Rosé","Süsswein","Portwein"};
+    /** Known synonyms only: do not classify a fortified/unknown wine as Port. */
+    static String wineTypeSuggestion(String input){
+        String value=normalize(input);
+        switch(value){
+            case "rotwein":case "rot":case "red":case "red wine":case "vin rouge":case "vino rosso":case "vino tinto":return "Rotwein";
+            case "weisswein":case "weißwein":case "weiss":case "weiß":case "white":case "white wine":case "vin blanc":case "vino bianco":case "vino blanco":return "Weisswein";
+            case "schaumwein":case "sparkling":case "sparkling wine":case "vin mousseux":case "spumante":case "sekt":case "champagne":case "prosecco":case "cava":return "Schaumwein";
+            case "rosé":case "rose":case "roséwein":case "rosewein":case "rosé wine":case "rose wine":case "vin rosé":case "rosato":case "rosado":return "Rosé";
+            case "süsswein":case "süßwein":case "sweet wine":case "sweet":case "dessert wine":case "dessertwein":case "vin doux":return "Süsswein";
+            case "portwein":case "port":case "port wine":case "vin de porto":case "vinho do porto":return "Portwein";
+            default:return "";
+        }
+    }
     public Integer vintage, drinkFrom, drinkUntil, peakFrom, peakUntil;
     public Long priceCents, marketLowCents, marketValueCents;
     public Integer bottleMl;

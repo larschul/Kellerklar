@@ -75,7 +75,7 @@ final class LabelScan {
         ArrayList<String> varieties=new ArrayList<>();for(String[] options:GRAPES)if(!uniqueMatch(raw,new String[][]{options}).isEmpty())varieties.add(options[0]);
         if(varieties.contains("Riesling-Sylvaner"))varieties.remove("Riesling");
         grapes=String.join(", ",varieties);
-        String[][] types={{"Rotwein","Rotwein","Red Wine","Vin Rouge","Vino Rosso","Vino Tinto"},{"Weisswein","Weisswein","Weißwein","White Wine","Vin Blanc","Vino Bianco","Vino Blanco"},{"Rosé","Rosé Wine","Roséwein","Vin Rosé","Rosato","Rosado"},{"Schaumwein","Sparkling Wine","Schaumwein","Vin Mousseux","Spumante"}};
+        String[][] types={{"Rotwein","Rotwein","Red Wine","Vin Rouge","Vino Rosso","Vino Tinto"},{"Weisswein","Weisswein","Weißwein","White Wine","Vin Blanc","Vino Bianco","Vino Blanco"},{"Rosé","Rosé Wine","Roséwein","Vin Rosé","Rosato","Rosado"},{"Schaumwein","Sparkling Wine","Schaumwein","Vin Mousseux","Spumante"},{"Süsswein","Süsswein","Süßwein","Sweet Wine","Dessert Wine","Vin doux"},{"Portwein","Portwein","Port Wine","Vinho do Porto","Vin de Porto"}};
         wineType=uniqueMatch(raw,types);
         Set<String> volumes=new HashSet<>();Matcher vm=Pattern.compile("(?i)(?<![0-9])([0-9]{1,4}(?:[.,][0-9]{1,3})?)\\s*(ml|cl|l)(?![\\p{L}])").matcher(raw);
         while(vm.find())try{

@@ -8,6 +8,13 @@ public final class BottleTest {
         throw new AssertionError("Expected rejection");
     }
     public static void main(String[] args) {
+        check(Bottle.WINE_TYPES.length==6);
+        check(Bottle.wineTypeSuggestion("White Wine").equals("Weisswein"));
+        check(Bottle.wineTypeSuggestion("Süßwein").equals("Süsswein"));
+        check(Bottle.wineTypeSuggestion("Port Wine").equals("Portwein"));
+        check(Bottle.wineTypeSuggestion("fortified").isEmpty());
+        check(Bottle.wineTypeSuggestion("Orange Wine").isEmpty());
+        check(new LabelScan("Portwein 2020",2026).wineType.equals("Portwein"));
         check(Bottle.year("")==null);check(Bottle.year(" 2022 ")==2022);
         invalid(()->Bottle.year("22"));invalid(()->Bottle.year("2201"));invalid(()->Bottle.year("2022.0"));
         check(Bottle.cents("39,90")==3990);check(Bottle.cents("0")==0);check(Bottle.cents("")==null);
