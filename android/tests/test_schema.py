@@ -138,3 +138,25 @@ rejected(lambda:add_cellar(db,"home","einzelflaschen","b-01"))
 db.execute("UPDATE bottles SET consumed=1 WHERE id=?",(a,))
 add_cellar(db,"Home","Einzelflaschen","A-24")
 print("SQLite: lettered wall settings, unique row/column positions and released slots passed.")
+
+# Deleting a cellar affects its own bottles (including archived entries) and layouts only.
+db.commit()
+before_other=db.execute("SELECT count(*) FROM bottles WHERE cellarKey<>'home'").fetchone()[0]
+before_home=db.execute("SELECT count(*) FROM bottles WHERE cellarKey='home'").fetchone()[0]
+try:
+    with db:
+        removed=db.execute("DELETE FROM bottles WHERE cellarKey=?",("home",)).rowcount
+        assert removed==before_home
+        db.execute("DELETE FROM rack_layouts WHERE cellarKey=?",("home",))
+        raise RuntimeError("simulate rollback")
+except RuntimeError:
+    pass
+assert db.execute("SELECT count(*) FROM bottles WHERE cellarKey='home'").fetchone()[0]==before_home
+assert db.execute("SELECT count(*) FROM rack_layouts WHERE cellarKey='home'").fetchone()[0]==2
+with db:
+    db.execute("DELETE FROM bottles WHERE cellarKey=?",("home",))
+    db.execute("DELETE FROM rack_layouts WHERE cellarKey=?",("home",))
+assert db.execute("SELECT count(*) FROM bottles WHERE cellarKey='home'").fetchone()[0]==0
+assert db.execute("SELECT count(*) FROM bottles WHERE cellarKey<>'home'").fetchone()[0]==before_other
+assert db.execute("SELECT count(*) FROM rack_layouts WHERE cellarKey='other'").fetchone()[0]==1
+print("SQLite: cellar deletion is scoped; rollback preserves records and racks.")

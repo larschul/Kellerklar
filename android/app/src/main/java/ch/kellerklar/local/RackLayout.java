@@ -24,7 +24,10 @@ final class RackLayout {
         if(rows<1||rows>30||cols<1||cols>30||rows*cols>300||mode==LETTER_ROW&&rows>26)
             throw new IllegalArgumentException("Maximal 30 Reihen und Spalten, 300 Plätze; mit Buchstaben höchstens 26 Reihen.");
         this.rows=rows;this.cols=cols;this.mode=mode;this.coordinate=mode!=SEQUENTIAL;
-        slots=new String[rows*cols];for(int i=0;i<slots.length;i++){slots[i]=formatSlot(i);indices.put(Bottle.normalize(slots[i]),i);}
+        slots=new String[rows*cols];for(int i=0;i<slots.length;i++){
+            slots[i]=formatSlot(i);indices.put(Bottle.normalize(slots[i]),i);
+            if(mode==LETTER_ROW)indices.put(Bottle.normalize(prefix+(char)('A'+i/cols)+String.format(Locale.ROOT,"%02d",i%cols+1)),i);
+        }
     }
     String slot(int index){
         if(index<0||index>=rows*cols)throw new IllegalArgumentException("Platz ausserhalb des Moduls.");
@@ -55,16 +58,31 @@ final class RackLayout {
         }
         return found;
     }
-    /** Serial intake moves forward, skipping occupied slots. A 12-row lettered wall reserves K/L
-     * after starting in A–J; users may explicitly start in K/L for large bottles. */
+    boolean moduleOrder(){return mode==LETTER_ROW&&rows==12&&cols==24;}
+    boolean reserved(int index){return mode==LETTER_ROW&&rows==12&&index/cols==rows-1;}
+    /** Four-column modules, left to right, top to bottom within each module.
+     * Normal intake skips L. Explicitly starting in L stays in the large-bottle row. */
+    private int[] intakeOrder(boolean large){
+        java.util.ArrayList<Integer> order=new java.util.ArrayList<>();
+        int width=moduleOrder()?4:cols;
+        for(int start=0;start<cols;start+=width){
+            for(int row=0;row<rows;row++){
+                if(reserved(row*cols)!=large)continue;
+                for(int col=start;col<Math.min(start+width,cols);col++)order.add(row*cols+col);
+            }
+        }
+        return order.stream().mapToInt(Integer::intValue).toArray();
+    }
     int serialNext(List<Bottle> bottles,int current){
         if(current<0||current>=slots.length)throw new IllegalArgumentException("Ungültiger Startplatz.");
-        int limit=mode==LETTER_ROW&&rows==12&&current<10*cols?10*cols:slots.length;
-        Bottle[] found=occupied(bottles);
-        for(int i=current+1;i<limit;i++)if(found[i]==null)return i;
+        Bottle[] found=occupied(bottles);boolean after=false;
+        for(int i:intakeOrder(reserved(current))){
+            if(after&&found[i]==null)return i;
+            if(i==current)after=true;
+        }
         return -1;
     }
     int firstFree(List<Bottle> bottles){
-        Bottle[] found=occupied(bottles);for(int i=0;i<found.length;i++)if(found[i]==null)return i;return -1;
+        Bottle[] found=occupied(bottles);for(int i:intakeOrder(false))if(found[i]==null)return i;return -1;
     }
 }

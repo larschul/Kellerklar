@@ -31,7 +31,23 @@ public final class BottleTest {
         RackLayout wallSerial=new RackLayout("Privatkeller","Wand",12,24,"",RackLayout.LETTER_ROW);
         Bottle occupiedNext=Bottle.pendingLabel("Privatkeller","Wand","A-02");
         check(wallSerial.serialNext(java.util.Arrays.asList(pending,occupiedNext),0)==2);
-        check(wallSerial.serialNext(java.util.Collections.emptyList(),239)==-1);
+        check(wallSerial.index("A01")==0);
+        Bottle legacy=Bottle.pendingLabel("Privatkeller","Wand","A01");
+        check(wallSerial.occupied(java.util.Arrays.asList(legacy))[0]==legacy);
+        java.util.HashSet<Integer> visited=new java.util.HashSet<>();
+        for(int pos=wallSerial.firstFree(java.util.Collections.emptyList());pos>=0;pos=wallSerial.serialNext(java.util.Collections.emptyList(),pos)){
+            check(visited.add(pos)&&pos/24<11);
+        }
+        check(visited.size()==264);
+        check(wallSerial.serialNext(java.util.Collections.emptyList(),3)==24); // A04 -> B01
+        check(wallSerial.serialNext(java.util.Collections.emptyList(),243)==4); // K04 -> A05
+        check(wallSerial.serialNext(java.util.Collections.emptyList(),263)==-1); // K24 is the last normal slot
+        check(wallSerial.serialNext(java.util.Collections.emptyList(),267)==268); // L04 -> L05
+        check(wallSerial.firstFree(java.util.Arrays.asList(pending,occupiedNext))==2);
+        java.util.ArrayList<Bottle> normalFull=new java.util.ArrayList<>();
+        for(int i=0;i<264;i++)normalFull.add(Bottle.pendingLabel("Privatkeller","Wand",wallSerial.slot(i)));
+        check(wallSerial.firstFree(normalFull)==-1);
+        check(wallSerial.serialNext(normalFull,0)==-1);
         check(wallSerial.serialNext(java.util.Collections.emptyList(),240)==241);
         check(wallSerial.serialNext(java.util.Collections.emptyList(),287)==-1);
         check(DashboardStats.summarize(java.util.Collections.singletonList(pending),"Privatkeller","Wand",2026).wines==0);

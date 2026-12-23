@@ -114,6 +114,17 @@ final class CellarDb extends SQLiteOpenHelper {
         if(total>1000) throw new IllegalArgumentException("Maximal 1000 Flaschen pro Erfassung.");
         SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
         try{
+            // Check physical positions, including legacy A01 spelling, inside the transaction.
+            List<Bottle> stock=list();
+            for(int j=0;j<batches.size();j++){
+                RackLayout layout=assigned[j];Bottle incoming=batches.get(j);
+                if(layout==null||incoming.consumed)continue;
+                for(Bottle existing:stock)if(existing.id!=incoming.id&&layout.contains(existing)){
+                    int pos=layout.index(existing.slot);
+                    if(pos>=starts[j]&&pos<starts[j]+quantities.get(j))
+                        throw new IllegalArgumentException("Einzelplatz "+layout.slot(pos)+" ist bereits belegt.");
+                }
+            }
             long firstId=0;
             for(int j=0;j<batches.size();j++){
                 Bottle b=batches.get(j);String first=b.slot;
@@ -246,6 +257,25 @@ final class CellarDb extends SQLiteOpenHelper {
         getWritableDatabase().update("bottles", v, "id=?", new String[]{Long.toString(id)});
     }
     void delete(long id) { getWritableDatabase().delete("bottles", "id=?", new String[]{Long.toString(id)}); }
+    void deleteBottles(List<Bottle> group){
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+        try{
+            for(Bottle b:group)if(db.delete("bottles","id=?",new String[]{Long.toString(b.id)})!=1)
+                throw new IllegalStateException("Flasche nicht gefunden. Keine Einträge gelöscht.");
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
+    void deleteCellar(String cellar,int expected){
+        String key=Bottle.normalize(cellar);
+        if(key.isEmpty())throw new IllegalArgumentException("Kellername fehlt.");
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+        try{
+            int removed=db.delete("bottles","cellarKey=?",new String[]{key});
+            if(removed!=expected)throw new IllegalStateException("Bestand hat sich geändert. Bitte erneut prüfen.");
+            db.delete("rack_layouts","cellarKey=?",new String[]{key});
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
     void photo(long id, byte[] data) {
         ContentValues v = new ContentValues(); v.put("photo", data);
         getWritableDatabase().update("bottles", v, "id=?", new String[]{Long.toString(id)});
