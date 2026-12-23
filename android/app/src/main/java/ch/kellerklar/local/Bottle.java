@@ -127,12 +127,13 @@ public final class Bottle {
 
     static String normalize(String s) { return s == null ? "" : s.trim().toLowerCase(Locale.ROOT); }
 
-    public static final String[] MATURITY_FILTERS = {"Alle", "Jetzt trinkbereit", "Persönliches Trinkfenster", "Noch lagern", "Trinkfenster überschritten", "Trinkfenster offen", "Bald trinken", "Dringend / bald trinken"};
+    public static final String[] MATURITY_FILTERS = {"Alle", "Jetzt trinkbereit", "Persönliches Trinkfenster", "Noch lagern", "Trinkfenster überschritten", "Trinkfenster offen", "Bald trinken", "Dringend / bald trinken", "Trinkbereit (ohne bald fällige)"};
     public boolean matchesMaturity(int filter, int year) {
         if (filter == 0) return true;
         if (consumed) return false;
         if (filter == 6) return drinkingPriority(year)==1;
         if (filter == 7) return drinkingPriority(year)<=1;
+        if (filter == 8) return drinkingPriority(year)==2;
         String state = maturity(year);
         if (filter == 1) return state.equals("Trinkbereit") || state.equals("Persönliches Trinkfenster");
         return filter >= 2 && filter < MATURITY_FILTERS.length && state.equals(MATURITY_FILTERS[filter]);

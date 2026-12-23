@@ -110,6 +110,19 @@ public final class BottleTest {
         check(StemSuggestions.regions(stems,"Schweiz").get(0).equals("Wallis"));
         check(StemSuggestions.regions(stems,"Frankreich").size()==2);
         check(StemSuggestions.cleanGrapeInput("Pinot Noir, Merlot, ").equals("Pinot Noir, Merlot"));
+        Bottle dashA=new Bottle();dashA.name="Pinot";dashA.producer="Domaine";dashA.cellar="Privat";dashA.rack="A";dashA.vintage=2020;dashA.bottleMl=750;dashA.country="France";dashA.region="Burgund";dashA.marketValueCents=4500L;dashA.priceCents=3000L;dashA.drinkFrom=2022;dashA.drinkUntil=2035;dashA.grapes="Pinot Noir, Pinot Noir";
+        Bottle dashB=dashA.additionalVintage(2020);dashB.bottleMl=1500;dashB.slot="02";dashB.grapes="Pinot Noir, Gamay";
+        Bottle dashC=dashA.additionalVintage(2018);dashC.rack="B";dashC.marketValueCents=8000L;
+        Bottle dashD=dashA.additionalVintage(2016);dashD.consumed=true;dashD.marketValueCents=100000L;
+        java.util.List<Bottle> dashSource=java.util.Arrays.asList(dashA,dashB,dashC,dashD);
+        DashboardStats.Summary stats=DashboardStats.summarize(dashSource,"Privat",null,2026);
+        check(stats.bottles==3&&stats.wines==2&&stats.valued==2&&stats.marketCents==12500L&&stats.priced==1&&stats.purchaseCents==3000L);
+        DashboardStats.Summary scoped=DashboardStats.summarize(dashSource,"Privat","A",2026);
+        check(scoped.bottles==2&&scoped.wines==1&&scoped.valued==1&&scoped.marketCents==4500L);
+        check(stats.maturity[2]==1&&stats.maturity[4]==2&&dashA.matchesMaturity(8,2026));
+        check(DashboardStats.regions(stats.stock,5,true).get(0).value==12500L);
+        check(DashboardStats.grapes(scoped.stock,5).get(0).value==2);
+        check(DashboardStats.summarize(dashSource,"Other",null,2026).bottles==0);
         System.out.println("Bottle domain checks passed: "+checks);
     }
 }
