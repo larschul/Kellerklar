@@ -55,6 +55,15 @@ final class RackLayout {
         }
         return found;
     }
+    /** Serial intake moves forward, skipping occupied slots. A 12-row lettered wall reserves K/L
+     * after starting in A–J; users may explicitly start in K/L for large bottles. */
+    int serialNext(List<Bottle> bottles,int current){
+        if(current<0||current>=slots.length)throw new IllegalArgumentException("Ungültiger Startplatz.");
+        int limit=mode==LETTER_ROW&&rows==12&&current<10*cols?10*cols:slots.length;
+        Bottle[] found=occupied(bottles);
+        for(int i=current+1;i<limit;i++)if(found[i]==null)return i;
+        return -1;
+    }
     int firstFree(List<Bottle> bottles){
         Bottle[] found=occupied(bottles);for(int i=0;i<found.length;i++)if(found[i]==null)return i;return -1;
     }

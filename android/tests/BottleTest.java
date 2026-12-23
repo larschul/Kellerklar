@@ -24,6 +24,17 @@ public final class BottleTest {
         check(Bottle.batchSlot("Z",0).equals("Z"));
         invalid(()->Bottle.batchSlot("Z",1));
         invalid(()->Bottle.batchSlot("A-1234567890",1));
+        Bottle pending=Bottle.pendingLabel("Privatkeller","Wand","A-01");
+        check(pending.isPendingLabel()&&pending.vintage==null&&pending.bottleMl==null&&pending.producer.isEmpty());
+        check(pending.matchesSearch("Etikett offen A-01"));
+        invalid(()->Bottle.pendingLabel("Privatkeller","Wand",""));
+        RackLayout wallSerial=new RackLayout("Privatkeller","Wand",12,24,"",RackLayout.LETTER_ROW);
+        Bottle occupiedNext=Bottle.pendingLabel("Privatkeller","Wand","A-02");
+        check(wallSerial.serialNext(java.util.Arrays.asList(pending,occupiedNext),0)==2);
+        check(wallSerial.serialNext(java.util.Collections.emptyList(),239)==-1);
+        check(wallSerial.serialNext(java.util.Collections.emptyList(),240)==241);
+        check(wallSerial.serialNext(java.util.Collections.emptyList(),287)==-1);
+        check(DashboardStats.summarize(java.util.Collections.singletonList(pending),"Privatkeller","Wand",2026).wines==0);
         Bottle b=new Bottle();invalid(b::validate);b.name=" Pinot ";b.rack="A";invalid(b::validate);
         b.slot="1";b.validate();check(b.name.equals("Pinot"));check(Bottle.normalize("  A ").equals("a"));
         check(b.maturity(2026).equals("Trinkfenster offen"));

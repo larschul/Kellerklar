@@ -10,6 +10,13 @@ public final class Bottle {
     public long id;
     public String producer = "", name = "", rack = "", slot = "", notes = "";
     public static final String DEFAULT_CELLAR="Mein Keller";
+    static final String OPEN_LABEL_NAME="Etikett offen", OPEN_LABEL_SOURCE="Etikett offen – Foto zur Identifikation";
+    boolean isPendingLabel(){return OPEN_LABEL_NAME.equals(name)||OPEN_LABEL_SOURCE.equals(wineSource);}
+    static Bottle pendingLabel(String cellar,String rack,String slot){
+        Bottle b=new Bottle();b.cellar=cellar;b.rack=rack;b.slot=slot;b.name=OPEN_LABEL_NAME;b.wineSource=OPEN_LABEL_SOURCE;
+        if(rack.trim().isEmpty()||slot.trim().isEmpty())throw new IllegalArgumentException("Zuerst Regal und freien Platz bestimmen.");
+        b.validate();return b;
+    }
     public String cellar=DEFAULT_CELLAR;
     public String country = "", region = "", grapes = "", wineType = "";
     public Integer vintage, drinkFrom, drinkUntil, peakFrom, peakUntil;

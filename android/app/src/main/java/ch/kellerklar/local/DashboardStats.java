@@ -24,7 +24,7 @@ final class DashboardStats {
     static Summary summarize(List<Bottle> source,String cellar,String rack,int year){
         Summary s=new Summary();Set<String> wines=new HashSet<>();
         for(Bottle b:source)if(!b.consumed&&Bottle.matchesValue(b.cellar,cellar)&&Bottle.matchesValue(b.rack,rack)){
-            s.stock.add(b);s.bottles++;wines.add(wineKey(b));s.maturity[b.drinkingPriority(year)]++;
+            s.stock.add(b);s.bottles++;if(!b.isPendingLabel())wines.add(wineKey(b));s.maturity[b.drinkingPriority(year)]++;
             if(b.marketValueCents!=null){s.marketCents+=b.marketValueCents;s.valued++;}
             if(b.priceCents!=null){s.purchaseCents+=b.priceCents;s.priced++;}
             if(b.criticReviews!=null&&!b.criticReviews.trim().isEmpty()&&!"[]".equals(b.criticReviews))s.critics++;

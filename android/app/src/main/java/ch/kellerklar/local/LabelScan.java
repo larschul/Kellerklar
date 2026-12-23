@@ -100,6 +100,7 @@ final class LabelScan {
     List<Bottle> localCandidates(List<Bottle> stock){
         String text=folded(raw);Map<String,Bottle> unique=new LinkedHashMap<>();Map<String,Integer> rank=new HashMap<>();
         for(Bottle b:stock){
+            if(b.isPendingLabel())continue;
             boolean name=found(text,b.name),producer=found(text,b.producer);int score=(name?3:0)+(producer?2:0);
             if(score==0)continue;String k=folded(b.name)+"|"+folded(b.producer);
             if(!year.isEmpty()&&year.equals(String.valueOf(b.vintage)))score++;

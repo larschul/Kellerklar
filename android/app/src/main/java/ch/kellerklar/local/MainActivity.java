@@ -74,6 +74,10 @@ public final class MainActivity extends Activity {
     private File scanPhotoFile(){return new File(getCacheDir(),"scan-hi.jpg");}
     private File sharePhotoFile(){return new File(getCacheDir(),CameraFileProvider.SHARE);}
     private int scanToken=0;
+    private boolean serialCapture=false;
+    private Button serialButton;
+    private TextView serialPlace;
+    private EditText serialCellar,serialRack,serialSlot;
     private CheckBox sharedBox;
     private LinearLayout extraVintageContainer;
     private Button addVintageButton;
@@ -87,6 +91,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         db=new CellarDb(this);
         if(state!=null) {
+            serialCapture=state.getBoolean("serialCapture");
             history=state.getBoolean("history");dashboard=state.getBoolean("dashboard",!history);dashboardRack=state.getString("dashboardRack"); query=state.getString("query","");selectedCellar=state.getString("selectedCellar");
             String[] saved=state.getStringArray("filters");
             if(saved!=null&&saved.length==filters.length)filters=saved;
@@ -117,7 +122,7 @@ public final class MainActivity extends Activity {
     @Override public void onSaveInstanceState(Bundle out) {
         out.putBoolean("history",history);out.putBoolean("dashboard",dashboard);out.putString("dashboardRack",dashboardRack); out.putString("query",query);out.putString("selectedCellar",selectedCellar);
         out.putStringArray("filters",filters); out.putInt("maturityFilter",maturityFilter); out.putInt("sortOrder",sortOrder);
-        out.putBoolean("editing",editing);
+        out.putBoolean("editing",editing);out.putBoolean("serialCapture",serialCapture);
         if(editing&&currentBottle!=null){
             out.putLong("bottleId",currentBottle.id);
             ArrayList<String> values=new ArrayList<>();
@@ -223,6 +228,7 @@ public final class MainActivity extends Activity {
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); return body;
     }
     private void home() {
+        serialCapture=false;serialButton=null;serialPlace=null;serialCellar=null;serialRack=null;serialSlot=null;
         scanToken++; scanFields=null; sharedBox=null; extraVintageContainer=null; extraVintages.clear(); editing=false; currentBottle=null; pendingPicture=null; draftFields.clear(); draftPhoto().delete(); cameraFile().delete(); scanPhotoFile().delete(); sharePhotoFile().delete(); lastScanQuery=""; scanSource=null; base(); bottles=db.list();
         root.addView(label("Kellerklar",28,WINE,true));
         gap(root,8);
@@ -340,6 +346,10 @@ public final class MainActivity extends Activity {
         value.addView(label(d.priced+" von "+d.bottles+" Flaschen mit Kaufpreis",12,MUTED,false));
         if(d.valued<d.bottles)value.addView(label("Fehlende Marktwerte werden nicht als null bewertet.",12,MUTED,false));
         pair(list,button("Regalansicht",true,this::rackMenu),button("Weinrecherche",false,this::researchMenu));gap(list,8);
+        int open=0;for(Bottle b:d.stock)if(b.isPendingLabel())open++;
+        if(open>0)addButton(list,"Offene Etiketten · "+open,false,()->{
+            dashboard=false;history=false;query=Bottle.OPEN_LABEL_NAME;Arrays.fill(filters,null);filters[4]=dashboardRack;maturityFilter=0;home();
+        });
         pair(list,button("Essensbegleitung",false,this::foodPairing),button("Datensicherung",false,this::backupMenu));gap(list,12);
         if(dashboardRack!=null&&!dashboardRack.isEmpty()&&selectedCellar!=null){
             RackLayout rack=findRack(selectedCellar,dashboardRack);
@@ -1041,13 +1051,21 @@ public final class MainActivity extends Activity {
     }
     private void form(Bottle bottle){form(bottle,false);}
     private void form(Bottle bottle,boolean restoreDraft) {
+        if(bottle.id!=0)serialCapture=false;
+        serialButton=null;serialPlace=null;serialCellar=null;serialRack=null;serialSlot=null;
         scanToken++; scanFields=null; sharedBox=null; extraVintageContainer=null; addVintageButton=null; extraVintages.clear(); editing=true; currentBottle=bottle; pendingPicture=null; draftFields.clear();
         if(!restoreDraft){draftPhoto().delete();cameraFile().delete();scanPhotoFile().delete();sharePhotoFile().delete();lastScanQuery="";}
         base(); root.addView(label(bottle.id==0?"Flasche erfassen":"Flasche bearbeiten",25,WINE,true));
         LinearLayout body=scrollBody();
         int text=InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
         int number=InputType.TYPE_CLASS_NUMBER;
-        pair(body,button("Etikett fotografieren",true,this::takePhoto),button("Foto auswählen",false,this::pickPhoto));
+        if(bottle.id==0){
+            serialButton=button("Serienmodus: Etikett fotografieren",true,()->{});
+            body.addView(serialButton,new LinearLayout.LayoutParams(-1,dp(54)));
+            serialPlace=label("Wähle im Regal einen freien Einzelplatz. Nur Foto und Platz speichern; Daten später ergänzen.",13,MUTED,false);
+            body.addView(serialPlace);gap(body,6);
+        }
+        pair(body,button("Etikett fotografieren",true,()->{serialCapture=false;takePhoto();}),button("Foto auswählen",false,()->{serialCapture=false;pickPhoto();}));
         photoStatus=label("",14,MUTED,false);body.addView(photoStatus);
         photoPreview=new ImageView(this);photoPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
         photoPreview.setContentDescription("Etikettenfoto");body.addView(photoPreview,new LinearLayout.LayoutParams(-1,dp(180)));
@@ -1083,6 +1101,16 @@ public final class MainActivity extends Activity {
         });
         scanFields=new EditText[]{name,producer,vintage,country,region,grapes,wineType,size};
         scanSource=field(body,"Weindatenquelle (optional)",bottle.wineSource,text);
+        if(serialButton!=null){
+            serialCellar=cellar;serialRack=rack;serialSlot=slot;
+            TextWatcher locationWatcher=new TextWatcher(){
+                public void beforeTextChanged(CharSequence t,int start,int count,int after){}
+                public void onTextChanged(CharSequence t,int start,int before,int count){updateSerialControl();}
+                public void afterTextChanged(Editable t){}
+            };
+            cellar.addTextChangedListener(locationWatcher);rack.addTextChangedListener(locationWatcher);slot.addTextChangedListener(locationWatcher);
+            serialButton.setOnClickListener(v->serialAction());updateSerialControl();
+        }
         if(reuse!=null)reuse.setOnClickListener(v->chooseWine(name,producer,country,region,grapes,wineType));
         addButton(body,"Bestehenden Keller auswählen",false,()->{
             ArrayList<String> choices=new ArrayList<>(cellarNames());
@@ -1165,6 +1193,7 @@ public final class MainActivity extends Activity {
                 b.cellar=val(cellar);b.rack=val(rack);b.slot=val(slot);b.sharedSlot=sharedBox.isChecked();b.drinkFrom=Bottle.year(val(from));b.drinkUntil=Bottle.year(val(until));
                 b.peakFrom=Bottle.year(val(peakFrom));b.peakUntil=Bottle.year(val(peakUntil));
                 b.priceCents=Bottle.cents(val(price));b.notes=val(notes);b.criticReviews=CriticReviews.clean(val(criticState));b.wineSource=val(scanSource);
+                if(!Bottle.OPEN_LABEL_NAME.equals(b.name.trim())&&Bottle.OPEN_LABEL_SOURCE.equals(b.wineSource))b.wineSource="Etikettenfoto – manuell ergänzt";
                 if(bottle.id!=0&&!"[]".equals(b.criticReviews)&&
                     (!Bottle.matchesValue(b.name,bottle.name)||!Bottle.matchesValue(b.producer,bottle.producer)||!java.util.Objects.equals(b.vintage,bottle.vintage)))
                     throw new IllegalArgumentException("Weinname, Produzent oder Jahrgang geändert. Entferne zuerst die bisherigen Kritikerbewertungen, damit keine falschen Bewertungen zugeordnet werden.");
@@ -1299,7 +1328,46 @@ public final class MainActivity extends Activity {
         byte[] data=pendingPicture!=null?pendingPicture:(currentBottle!=null&&currentBottle.id!=0?db.photo(currentBottle.id):null);
         Bitmap bitmap=data==null?null:BitmapFactory.decodeByteArray(data,0,data.length);
         photoPreview.setImageBitmap(bitmap);photoPreview.setVisibility(bitmap==null?View.GONE:View.VISIBLE);
-        photoStatus.setText(bitmap==null?"Kein Etikettenfoto (optional)":pendingPicture!=null?"Foto bereit – wird mit Flasche(n) gespeichert.":"Gespeichertes Etikettenfoto");
+        photoStatus.setText(bitmap==null?"Kein Etikettenfoto (optional)":pendingPicture!=null?
+            serialCapture?"Foto bereit. Oben vormerken und nächste Flasche fotografieren.":"Foto bereit – wird mit Flasche(n) gespeichert.":"Gespeichertes Etikettenfoto");
+        updateSerialControl();
+    }
+    private void updateSerialControl(){
+        if(serialButton==null||serialPlace==null||serialCellar==null)return;
+        String where=val(serialRack).trim(),pos=val(serialSlot).trim();
+        serialButton.setText(pendingPicture!=null?"Foto vormerken + nächste Flasche":"Serienmodus: Etikett fotografieren");
+        serialPlace.setText((where.isEmpty()||pos.isEmpty()?"Zuerst freien Einzelplatz auswählen.":val(serialCellar)+" · "+where+" · "+pos)
+            +"\nNur Foto und Platz speichern; Weindaten später ergänzen.");
+    }
+    private void serialAction(){
+        if(!editing||currentBottle==null||currentBottle.id!=0||serialCellar==null)return;
+        String cellar=val(serialCellar).trim(),rack=val(serialRack).trim(),slot=val(serialSlot).trim();
+        RackLayout layout=findRack(cellar,rack);
+        if(layout==null||layout.index(slot)<0||sharedBox==null||sharedBox.isChecked()){
+            error("Für die Serienerfassung zuerst im eingerichteten Einzelplatzregal einen freien Platz antippen.");return;
+        }
+        int index=layout.index(slot);
+        if(layout.occupied(db.list())[index]!=null){error("Dieser Platz ist belegt. Bitte freien Platz wählen.");return;}
+        if(pendingPicture==null){
+            serialCapture=true;takePhoto();return;
+        }
+        // Never infer identity, vintage or bottle size in photo-only intake.
+        // Commit photo and location atomically before advancing.
+        try{
+            Bottle b=Bottle.pendingLabel(cellar,rack,slot);
+            db.saveBatch(b,1,pendingPicture);
+        }catch(Exception e){error("Foto nicht gespeichert: "+e.getMessage());return;}
+        int next=layout.serialNext(db.list(),index);
+        if(next<0){
+            home();
+            Toast.makeText(this,layout.mode==RackLayout.LETTER_ROW&&layout.rows==12&&index<layout.cols*10?
+                "Foto gespeichert. A–J abgeschlossen; K/L bleiben für Grossflaschen frei.":"Foto gespeichert. Keine weiteren freien Plätze in dieser Reihenfolge.",Toast.LENGTH_LONG).show();
+            return;
+        }
+        Bottle fresh=new Bottle();fresh.cellar=cellar;fresh.rack=rack;fresh.slot=layout.slot(next);
+        serialCapture=true;form(fresh);
+        Toast.makeText(this,"Gespeichert · nächster Platz "+fresh.slot,Toast.LENGTH_SHORT).show();
+        takePhoto();
     }
     private byte[] labelPhoto(){
         return pendingPicture!=null?pendingPicture:(currentBottle!=null&&currentBottle.id!=0?db.photo(currentBottle.id):null);
@@ -1548,7 +1616,7 @@ public final class MainActivity extends Activity {
         BitmapFactory.Options opt=new BitmapFactory.Options();opt.inJustDecodeBounds=true;
         try(InputStream in=getContentResolver().openInputStream(uri)){BitmapFactory.decodeStream(in,null,opt);}
         if(opt.outWidth<=0||opt.outHeight<=0) throw new IOException("Bild konnte nicht gelesen werden.");
-        int sample=1;while((Math.max(opt.outWidth,opt.outHeight)+(long)sample-1)/sample>3200)sample*=2;
+        int sample=1;while((Math.max(opt.outWidth,opt.outHeight)+(long)sample-1)/sample>4000)sample*=2;
         opt.inJustDecodeBounds=false;opt.inSampleSize=sample;
         Bitmap bmp;try(InputStream in=getContentResolver().openInputStream(uri)){bmp=BitmapFactory.decodeStream(in,null,opt);}
         if(bmp==null) throw new IOException("Bild konnte nicht geöffnet werden.");
@@ -1569,8 +1637,18 @@ public final class MainActivity extends Activity {
             }
             try(FileOutputStream hi=new FileOutputStream(scanPhotoFile())){bmp.compress(Bitmap.CompressFormat.JPEG,90,hi);}
             catch(IOException e){scanPhotoFile().delete();}
-            float scale=Math.min(1f,1600f/Math.max(bmp.getWidth(),bmp.getHeight()));
+            float scale=Math.min(1f,2000f/Math.max(bmp.getWidth(),bmp.getHeight()));
             if(scale<1){Bitmap small=Bitmap.createScaledBitmap(bmp,Math.max(1,Math.round(bmp.getWidth()*scale)),Math.max(1,Math.round(bmp.getHeight()*scale)),true);if(small!=bmp){bmp.recycle();bmp=small;}}
+            for(int quality=90;quality>=45;quality-=15) {
+                ByteArrayOutputStream out=new ByteArrayOutputStream();bmp.compress(Bitmap.CompressFormat.JPEG,quality,out);
+                if(out.size()<=500000&&out.size()>0)return out.toByteArray();
+            }
+            // Prefer a still readable smaller picture to discarding a large or detailed label.
+            if(Math.max(bmp.getWidth(),bmp.getHeight())>1600){
+                float smaller=1600f/Math.max(bmp.getWidth(),bmp.getHeight());
+                Bitmap reduced=Bitmap.createScaledBitmap(bmp,Math.max(1,Math.round(bmp.getWidth()*smaller)),Math.max(1,Math.round(bmp.getHeight()*smaller)),true);
+                if(reduced!=bmp){bmp.recycle();bmp=reduced;}
+            }
             for(int quality=85;quality>=25;quality-=15) {
                 ByteArrayOutputStream out=new ByteArrayOutputStream();bmp.compress(Bitmap.CompressFormat.JPEG,quality,out);
                 if(out.size()<=500000&&out.size()>0)return out.toByteArray();
@@ -1590,7 +1668,7 @@ public final class MainActivity extends Activity {
                 if(uri==null)throw new IOException("Kein Foto erhalten.");
                 byte[] picture=image(uri);
                 try(FileOutputStream out=new FileOutputStream(draftPhoto())){out.write(picture);}
-                scanToken++;pendingPicture=picture;refreshPhoto();scanPhoto(picture);
+                scanToken++;pendingPicture=picture;refreshPhoto();if(!serialCapture)scanPhoto(picture);
             }else if(uri!=null&&(request==EXPORT||request==CSV))transfer(uri,request);
             else if(uri!=null&&request==IMPORT){
                 final Uri backupUri=uri;
