@@ -46,7 +46,7 @@ import java.util.Locale;
 public final class MainActivity extends Activity {
     private static final int URGENT=0xffa1252e, SOON=0xff9a620a, READY=0xff276344;
     private static final int BG=0xfff8f5f0, INK=0xff302b2b, MUTED=0xff726666, WINE=0xff69283c, WHITE=Color.WHITE;
-    private static final int PHOTO=101, EXPORT=102, IMPORT=103, CAMERA=104, CSV=105;
+    private static final int PHOTO=101, EXPORT=102, IMPORT=103, CAMERA=104, CSV=105, MODEL_IMPORT=106;
     private CellarDb db;
     private LinearLayout root, list;
     private EditText search;
@@ -1406,7 +1406,7 @@ public final class MainActivity extends Activity {
         local.setText("Lokal · Gemma 4 E2B (Standard)");cloud.setText("Cloud · OpenRouter/free");ocr.setText("KI aus · OCR / Foto");
         modes.addView(local);modes.addView(cloud);modes.addView(ocr);body.addView(modes);
         modes.check("cloud".equals(aiMode())?cloud.getId():"off".equals(aiMode())?ocr.getId():local.getId());
-        body.addView(label(VisionModelStore.ready(this)?"Lokales Modell installiert.":"Lokales Modell: einmalig 2,59 GB laden (WLAN empfohlen). Mind. 8 GB RAM, ca. 3,2 GB freier Speicher. Ungetestete Geräte können langsam sein.",13,MUTED,false));
+        body.addView(label(VisionModelStore.ready(this)?"Lokales Modell installiert.":"Lokales Modell: einmalig 2,59 GB laden (WLAN empfohlen). Mind. 8 GB RAM, ca. 3,2 GB freier Speicher. Ungetestete Geräte können langsam sein. Teildownloads bleiben gespeichert und werden beim nächsten Start fortgesetzt.",13,MUTED,false));
         CheckBox catalog=new CheckBox(this);catalog.setText("ELID-Abgleich automatisch (nur Weinname, Produzent, Jahrgang senden)");catalog.setChecked(aiPrefs().getBoolean("catalog",false));body.addView(catalog);
         EditText key=new EditText(this);key.setSingleLine(true);key.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         key.setHint(CloudVision.key(this).isEmpty()?"OpenRouter API-Schlüssel":"Schlüssel gespeichert · neuen eingeben");body.addView(key);
@@ -1418,11 +1418,24 @@ public final class MainActivity extends Activity {
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("KI-Fotoanalyse").setView(scroll)
             .setNegativeButton("Abbrechen",null).setPositiveButton("Einstellungen speichern",null)
             .setNeutralButton("Cloud-Schlüssel löschen",null).create();
-        if(!VisionModelStore.ready(this))addButton(body,"Lokales Modell herunterladen",true,()->{
+        if(!VisionModelStore.ready(this)){
+        addButton(body,VisionModelStore.partial(this).length()>0?"Download fortsetzen ("+VisionModelStore.partialPercent(this)+" %)":"Lokales Modell herunterladen",true,()->{
             if(downloadingModel){error("Ein Download läuft bereits.");return;}
             aiPrefs().edit().putString("mode","local").putBoolean("catalog",catalog.isChecked()).apply();
             dialog.dismiss();downloadLocalModel();
         });
+        addButton(body,"Modell aus Downloads importieren",false,()->{
+            if(downloadingModel){error("Ein Modellvorgang läuft bereits.");return;}
+            aiPrefs().edit().putString("mode","local").putBoolean("catalog",catalog.isChecked()).apply();
+            dialog.dismiss();
+            new AlertDialog.Builder(this).setTitle("Gemma-Modelldatei importieren")
+                .setMessage("Wähle die vollständig heruntergeladene Datei gemma-4-E2B-it.litertlm. Sie wird lokal geprüft und kopiert (ca. 3,2 GB zusätzlicher Speicher). Ein bisheriger Teildownload wird dabei ersetzt.")
+                .setNegativeButton("Abbrechen",null).setPositiveButton("Datei auswählen",(d,w)->{
+                    try{Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT);pick.addCategory(Intent.CATEGORY_OPENABLE);pick.setType("*/*");startActivityForResult(pick,MODEL_IMPORT);}
+                    catch(Exception e){error("Dateiauswahl nicht verfügbar.");}
+                }).show();
+        });
+        }
         dialog.setOnShowListener(d->{
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
                 try{
@@ -1447,24 +1460,35 @@ public final class MainActivity extends Activity {
         android.app.ActivityManager.MemoryInfo mem=new android.app.ActivityManager.MemoryInfo();am.getMemoryInfo(mem);
         if(mem.totalMem<7L*1024*1024*1024){error("Dieses Gerät hat weniger als etwa 8 GB RAM. Nutze die Cloud-Option.");return;}
         new AlertDialog.Builder(this).setTitle("Gemma-Modell installieren")
-            .setMessage("2,59 GB von Hugging Face herunterladen und auf deinem Gerät speichern. Nutze WLAN. Es werden keine Etiketten hochgeladen.")
-            .setNegativeButton("Abbrechen",null).setPositiveButton("Download starten",(d,w)->{
-                downloadingModel=true;modelCancel=new java.util.concurrent.atomic.AtomicBoolean(false);
-                java.util.concurrent.atomic.AtomicBoolean cancel=modelCancel;
-                ProgressDialog progress=new ProgressDialog(this);progress.setTitle("Lokales KI-Modell");progress.setMessage("Download …");
-                progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);progress.setMax(100);progress.setCancelable(true);progress.setOnCancelListener(x->cancel.set(true));progress.show();
-                new Thread(()->{
-                    String fail=null;
-                    try{VisionModelStore.download(getApplicationContext(),cancel,n->runOnUiThread(()->{if(!isDestroyed())progress.setProgress(n);}));}
-                    catch(Exception e){fail=e.getMessage();}
-                    String result=fail;
-                    runOnUiThread(()->{
-                        downloadingModel=false;modelCancel=null;if(isFinishing()||isDestroyed())return;progress.dismiss();
-                        if(result==null)Toast.makeText(this,"Lokale KI installiert. Etikett fotografieren!",Toast.LENGTH_LONG).show();
-                        else if(!cancel.get())error(result);
-                    });
-                },"model-download").start();
-            }).show();
+            .setMessage("2,59 GB von Hugging Face herunterladen und auf deinem Gerät speichern. Nutze WLAN und lasse Kellerklar geöffnet. Unterbrochene Downloads können fortgesetzt werden. Es werden keine Etiketten hochgeladen.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Download starten / fortsetzen",(d,w)->runModelSetup(null)).show();
+    }
+    private void runModelSetup(Uri source){
+        if(downloadingModel||VisionModelStore.ready(this))return;
+        downloadingModel=true;modelCancel=new java.util.concurrent.atomic.AtomicBoolean(false);
+        java.util.concurrent.atomic.AtomicBoolean cancel=modelCancel;
+        ProgressDialog progress=new ProgressDialog(this);progress.setTitle("Lokales KI-Modell");
+        progress.setMessage(source==null?"Download … bei Abbruch bleibt der Fortschritt erhalten.":"Modelldatei importieren …");
+        progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);progress.setMax(100);
+        progress.setCancelable(true);progress.setOnCancelListener(x->cancel.set(true));
+        progress.setButton(ProgressDialog.BUTTON_NEGATIVE,"Abbrechen",(d,w)->cancel.set(true));
+        progress.show();
+        new Thread(()->{
+            String fail=null;
+            try{
+                VisionModelStore.Progress update=n->runOnUiThread(()->{if(!isDestroyed()){
+                    progress.setProgress(n);if(n==100)progress.setMessage("Modelldatei wird überprüft …");
+                }});
+                if(source==null)VisionModelStore.download(getApplicationContext(),cancel,update);
+                else VisionModelStore.importModel(getApplicationContext(),source,cancel,update);
+            }catch(Exception e){fail=e.getMessage()==null?"Modellinstallation fehlgeschlagen.":e.getMessage();}
+            String result=fail;
+            runOnUiThread(()->{
+                downloadingModel=false;modelCancel=null;if(isFinishing()||isDestroyed())return;progress.dismiss();
+                if(result==null)Toast.makeText(this,"Lokale KI installiert. Etikett fotografieren!",Toast.LENGTH_LONG).show();
+                else if(!cancel.get())error(result);
+            });
+        },"model-setup").start();
     }
     private void startAiScan(){
         byte[] picture=labelPhoto();if(picture==null){error("Zuerst Etikett fotografieren.");return;}
@@ -1845,7 +1869,8 @@ public final class MainActivity extends Activity {
                 scanToken++;pendingPicture=picture;refreshPhoto();
                 if(aiReady())startAiScan();
                 else if(!serialCapture)scanPhoto(picture);
-            }else if(uri!=null&&(request==EXPORT||request==CSV))transfer(uri,request);
+            }else if(uri!=null&&request==MODEL_IMPORT)runModelSetup(uri);
+            else if(uri!=null&&(request==EXPORT||request==CSV))transfer(uri,request);
             else if(uri!=null&&request==IMPORT){
                 final Uri backupUri=uri;
                 new AlertDialog.Builder(this).setTitle("Bestand ersetzen?")
