@@ -243,8 +243,8 @@ public final class MainActivity extends Activity {
         String defaultCellar=selectedCellar==null?cellarNames().first():selectedCellar;
         EditText cellar=field(body,"Keller",existing==null?defaultCellar:existing.cellar,text);
         EditText name=field(body,six?"Regalname vor Modulbuchstaben":"Regalname / Modul",existing==null?(six?"Einzelflaschen":"A"):existing.rack,text);
-        EditText rows=field(body,"Reihen von oben nach unten",existing==null?"":str(existing.rows),number);
-        EditText cols=field(body,"Spalten von links nach rechts",existing==null?"":str(existing.cols),number);
+        EditText rows=field(body,"Reihen von oben nach unten",existing==null?(six?"4":""):str(existing.rows),number);
+        EditText cols=field(body,"Spalten von links nach rechts",existing==null?(six?"12":""):str(existing.cols),number);
         EditText prefix=six?null:field(body,"Platzpräfix (z. B. A- oder leer)",existing==null?"A-":existing.prefix,text);
         CheckBox coords=new CheckBox(this);coords.setText("Reihe–Spalte statt fortlaufender Nummer");coords.setChecked(existing!=null&&existing.coordinate);body.addView(coords);
         if(existing!=null){cellar.setEnabled(false);name.setEnabled(false);}
@@ -292,6 +292,29 @@ public final class MainActivity extends Activity {
             .setNegativeButton("Übersicht",null).setNeutralButton("Konfigurieren",(d,w)->rackConfig(layout,false))
             .setPositiveButton("Module",(d,w)->rackMenu()).create();
         if(nextButton!=null)nextButton.setOnClickListener(v->{dialog.dismiss();intakeAt(layout,free);});
+        // A contiguous miniature wall for neighbouring modules; tap to open the readable compartment view.
+        List<RackLayout> neighbours=new ArrayList<>();
+        for(RackLayout r:db.racks())if(Bottle.matchesValue(r.cellar,layout.cellar))neighbours.add(r);
+        if(neighbours.size()>1){
+            HorizontalScrollView wallScroll=new HorizontalScrollView(this);LinearLayout wall=horizontal();wall.setPadding(dp(2),dp(3),dp(2),dp(3));wallScroll.addView(wall);
+            for(RackLayout r:neighbours){
+                LinearLayout module=vertical();module.setPadding(dp(4),dp(3),dp(4),dp(3));
+                boolean current=Bottle.matchesValue(r.rack,layout.rack);
+                module.setBackground(rounded(current?WINE:0xff76543d,4));
+                TextView title=label(r.rack,12,WHITE,true);title.setMaxLines(1);module.addView(title);
+                Bottle[] places=r.occupied(stock);
+                for(int y=0;y<r.rows;y++){
+                    LinearLayout miniRow=horizontal();module.addView(miniRow);
+                    for(int x=0;x<r.cols;x++){
+                        View square=new View(this);square.setBackground(rounded(places[y*r.cols+x]==null?0xffd9c5a5:0xff344d36,1));
+                        LinearLayout.LayoutParams mini=new LinearLayout.LayoutParams(dp(7),dp(7));mini.setMargins(dp(1),dp(1),0,0);miniRow.addView(square,mini);
+                    }
+                }
+                LinearLayout.LayoutParams mp=new LinearLayout.LayoutParams(-2,-2);mp.setMarginEnd(dp(2));wall.addView(module,mp);
+                module.setFocusable(true);module.setContentDescription(r.rack+" öffnen");module.setOnClickListener(v->{dialog.dismiss();rackView(r);});
+            }
+            panel.addView(wallScroll,2,new LinearLayout.LayoutParams(-1,-2));
+        }
         for(int row=0;row<layout.rows;row++){
             LinearLayout line=horizontal();grid.addView(line);
             for(int col=0;col<layout.cols;col++){
@@ -920,9 +943,17 @@ public final class MainActivity extends Activity {
                 if(next){
                     Bottle fresh=new Bottle();fresh.cellar=b.cellar;
                     if(configured!=null){
-                        int free=configured.firstFree(db.list());
+                        List<Bottle> stock=db.list();RackLayout target=configured;int free=target.firstFree(stock);
+                        if(free<0&&target.rack.matches(".* [A-F]")){
+                            String stem=target.rack.substring(0,target.rack.length()-1);
+                            for(char letter=(char)(target.rack.charAt(target.rack.length()-1)+1);letter<='F';letter++){
+                                RackLayout adjacent=findRack(target.cellar,stem+letter);
+                                if(adjacent==null||adjacent.rows!=configured.rows||adjacent.cols!=configured.cols)break;
+                                int nextFree=adjacent.firstFree(stock);if(nextFree>=0){target=adjacent;free=nextFree;break;}
+                            }
+                        }
                         if(free<0){home();Toast.makeText(this,"Regal vollständig belegt",Toast.LENGTH_LONG).show();return;}
-                        fresh.rack=configured.rack;fresh.slot=configured.slot(free);
+                        fresh.rack=target.rack;fresh.slot=target.slot(free);
                     }else try {if(!b.rack.isEmpty()&&!b.slot.isEmpty()){
                         fresh.slot=b.storageSlot(count);fresh.rack=b.rack;fresh.sharedSlot=b.sharedSlot;
                     }}catch(IllegalArgumentException ignored){}
