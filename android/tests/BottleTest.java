@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package ch.kellerklar.local;
+public final class BottleTest {
+    private static int checks;
+    private static void check(boolean ok) { checks++; if(!ok) throw new AssertionError("Check "+checks); }
+    private static void invalid(Runnable run) {
+        try {run.run();}catch(IllegalArgumentException expected){checks++;return;}
+        throw new AssertionError("Expected rejection");
+    }
+    public static void main(String[] args) {
+        check(Bottle.WINE_TYPES.length==6);
+        check(Bottle.wineTypeSuggestion("White Wine").equals("Weisswein"));
+        check(Bottle.wineTypeSuggestion("Süßwein").equals("Süsswein"));
+        check(Bottle.wineTypeSuggestion("Port Wine").equals("Portwein"));
+        check(Bottle.wineTypeSuggestion("fortified").isEmpty());
+        check(Bottle.wineTypeSuggestion("Orange Wine").isEmpty());
+        check(new LabelScan("Portwein 2020",2026).wineType.equals("Portwein"));
+        check(Bottle.year("")==null);check(Bottle.year(" 2022 ")==2022);
+        invalid(()->Bottle.year("22"));invalid(()->Bottle.year("2201"));invalid(()->Bottle.year("2022.0"));
+        check(Bottle.cents("39,90")==3990);check(Bottle.cents("0")==0);check(Bottle.cents("")==null);
+        invalid(()->Bottle.cents("-1"));invalid(()->Bottle.cents("1,999"));invalid(()->Bottle.cents("1e3"));
+        check(Bottle.price(999L).equals("9.99"));
+        check(Bottle.cleanNotes("  Test\nNotiz  ").equals("Test\nNotiz"));
+        check(Bottle.cleanNotes("").isEmpty());invalid(()->Bottle.cleanNotes("x".repeat(10001)));
+        check(Bottle.quantity("1")==1);check(Bottle.quantity("200")==200);
+        invalid(()->Bottle.quantity("0"));invalid(()->Bottle.quantity("201"));invalid(()->Bottle.quantity("2.0"));
+        check(Bottle.batchSlot("A-01",5).equals("A-06"));
+        check(Bottle.batchSlot("A-99",1).equals("A-100"));
+        check(Bottle.batchSlot("001",1).equals("002"));
+        check(Bottle.batchSlot("",12).equals(""));
+        check(Bottle.batchSlot("Z",0).equals("Z"));
+        invalid(()->Bottle.batchSlot("Z",1));
+        invalid(()->Bottle.batchSlot("A-1234567890",1));
+        Bottle pending=Bottle.pendingLabel("Privatkeller","Wand","A-01");
+        check(pending.isPendingLabel()&&pending.vintage==null&&pending.bottleMl==null&&pending.producer.isEmpty());
+        check(pending.matchesSearch("Etikett offen A-01"));
+        invalid(()->Bottle.pendingLabel("Privatkeller","Wand",""));
+        RackLayout wallSerial=new RackLayout("Privatkeller","Wand",12,24,"",RackLayout.LETTER_ROW);
+        Bottle occupiedNext=Bottle.pendingLabel("Privatkeller","Wand","A-02");
+        check(wallSerial.serialNext(java.util.Arrays.asList(pending,occupiedNext),0)==2);
+        check(wallSerial.index("A01")==0);
+        Bottle stored=new Bottle();stored.id=71;stored.name="Cuvée";stored.cellar="Privatkeller";stored.rack="Kartons";stored.slot="Fach 2";stored.sharedSlot=true;
+        Bottle stored2=stored.additionalVintage(2022);stored2.id=72;stored2.rack="kartons";stored2.slot="fach 2";
+        Bottle archived=stored.additionalVintage(2019);archived.id=73;archived.consumed=true;
+        Bottle other=stored.additionalVintage(2023);other.id=74;other.cellar="Jahrgangskeller";
+        Bottle grid=stored.additionalVintage(2024);grid.id=75;grid.rack="Wand";grid.slot="A01";grid.sharedSlot=false;
+        Bottle noPlace=new Bottle();noPlace.id=76;noPlace.name="Unsortiert";noPlace.cellar="Privatkeller";
+        java.util.List<Bottle> sampleStock=java.util.Arrays.asList(stored,stored2,archived,other,grid,noPlace);
+        java.util.List<RackLayout> sampleLayouts=java.util.Collections.singletonList(wallSerial);
+        java.util.List<StorageAreas.Area> areas=StorageAreas.unconfigured(sampleStock,sampleLayouts,"Privatkeller");
+        check(areas.size()==2&&areas.get(0).rack.isEmpty()&&areas.get(0).count==1&&areas.get(0).bins.isEmpty());
+        check(areas.get(1).count==2&&areas.get(1).bins.size()==1&&areas.get(1).bins.get(0).count==2&&areas.get(1).bins.get(0).shared);
+        check(StorageAreas.unconfigured(sampleStock,sampleLayouts,null).size()==3);
+        check(StorageAreas.withdrawalQuantity(" 2 ",2)==2);
+        invalid(()->StorageAreas.withdrawalQuantity("3",2));
+        invalid(()->StorageAreas.withdrawalQuantity("0",2));
+        invalid(()->StorageAreas.withdrawalQuantity("1.5",2));
+        check(StorageAreas.destination(71,"Privatkeller","Wand","A02",false,sampleLayouts,sampleStock).slot.equals("A-02"));
+        invalid(()->StorageAreas.destination(71,"Privatkeller","Wand","A-01",false,sampleLayouts,sampleStock));
+        invalid(()->StorageAreas.destination(71,"Privatkeller","Wand","A-02",true,sampleLayouts,sampleStock));
+        invalid(()->StorageAreas.destination(71,"Privatkeller","Kartons","Fach 2",false,sampleLayouts,sampleStock));
+        check(StorageAreas.destination(75,"Privatkeller","Kartons","Fach 2",true,sampleLayouts,sampleStock).shared);
+        check(StorageAreas.destination(75,"Privatkeller","","",false,sampleLayouts,sampleStock).rack.isEmpty());
+        check(StorageAreas.destination(75,"Privatkeller","Wand","A-01",false,sampleLayouts,sampleStock).slot.equals("A-01"));
+        check(stored.rack.equals("Kartons")&&grid.slot.equals("A01")); // preview must never change source
+
+        Bottle legacy=Bottle.pendingLabel("Privatkeller","Wand","A01");
+        check(wallSerial.occupied(java.util.Arrays.asList(legacy))[0]==legacy);
+        java.util.HashSet<Integer> visited=new java.util.HashSet<>();
+        for(int pos=wallSerial.firstFree(java.util.Collections.emptyList());pos>=0;pos=wallSerial.serialNext(java.util.Collections.emptyList(),pos)){
+            check(visited.add(pos)&&pos/24<11);
+        }
+        check(visited.size()==264);
+        check(wallSerial.serialNext(java.util.Collections.emptyList(),3)==24); // A04 -> B01
+        check(wallSerial.serialNext(java.util.Collections.emptyList(),243)==4); // K04 -> A05
+        check(wallSerial.serialNext(java.util.Collections.emptyList(),263)==-1); // K24 is the last normal slot
+        check(wallSerial.serialNext(java.util.Collections.emptyList(),267)==268); // L04 -> L05
+        check(wallSerial.firstFree(java.util.Arrays.asList(pending,occupiedNext))==2);
+        java.util.ArrayList<Bottle> normalFull=new java.util.ArrayList<>();
+        for(int i=0;i<264;i++)normalFull.add(Bottle.pendingLabel("Privatkeller","Wand",wallSerial.slot(i)));
+        check(wallSerial.firstFree(normalFull)==-1);
+        check(wallSerial.serialNext(normalFull,0)==-1);
+        check(wallSerial.serialNext(java.util.Collections.emptyList(),240)==241);
+        check(wallSerial.serialNext(java.util.Collections.emptyList(),287)==-1);
+        check(DashboardStats.summarize(java.util.Collections.singletonList(pending),"Privatkeller","Wand",2026).wines==0);
+        Bottle b=new Bottle();invalid(b::validate);b.name=" Pinot ";b.rack="A";invalid(b::validate);
+        b.slot="1";b.validate();check(b.name.equals("Pinot"));check(Bottle.normalize("  A ").equals("a"));
+        check(b.maturity(2026).equals("Trinkfenster offen"));
+        b.drinkFrom=2024;invalid(b::validate);b.drinkUntil=2030;b.validate();
+        check(b.maturity(2023).equals("Noch lagern"));check(b.maturity(2031).equals("Trinkfenster überschritten"));
+        b.peakFrom=2026;b.peakUntil=2028;b.validate();check(b.maturity(2027).equals("Persönliches Trinkfenster"));
+        check(b.maturity(2024).equals("Trinkbereit"));b.peakUntil=2031;invalid(b::validate);
+        b.peakUntil=2028;
+        b.country="  Frankreich ";b.region=" Burgund ";b.wineType="Rotwein";b.grapes="Pinot Noir";b.validate();
+        check(b.country.equals("Frankreich")&&b.region.equals("Burgund"));
+        check(b.matchesSearch("burgund pinot"));check(b.matchesSearch(" FRANKREICH Rotwein "));check(!b.matchesSearch("Bordeaux"));
+        check(Bottle.matchesValue(b.country,"frankreich"));check(!Bottle.matchesValue(b.country,""));check(Bottle.matchesValue(b.country,null));
+        check(b.matchesMaturity(1,2027));check(b.matchesMaturity(2,2027));check(b.matchesMaturity(1,2024));check(!b.matchesMaturity(2,2024));
+        check(b.matchesMaturity(3,2023));check(b.matchesMaturity(4,2031));check(!b.matchesMaturity(1,2031));
+        Bottle unknown=new Bottle();check(unknown.matchesMaturity(5,2026));check(!unknown.matchesMaturity(1,2026));
+        b.consumed=true;check(b.maturity(2027).equals("Getrunken"));check(!b.matchesMaturity(1,2027));
+        LabelScan scan=new LabelScan("Domaine Exemple\nBourgogne\n2021\nFrance",2026);
+        check(scan.year.equals("2021"));check(scan.region.equals("Burgund"));check(scan.country.equals("Frankreich"));check(scan.lines.size()==4);
+        scan=new LabelScan("Since 1950\n2022\nSwitzerland\nLuzern",2026);
+        check(scan.year.equals("2022"));check(scan.country.equals("Schweiz"));check(scan.region.equals("Luzern"));
+        scan=new LabelScan("2021\n2022\nFrance Italy",2026);
+        check(scan.year.isEmpty()&&scan.country.isEmpty());
+        scan=new LabelScan("francesca\n2077",2026);
+        check(scan.year.isEmpty()&&scan.country.isEmpty());
+        scan=new LabelScan("Domaine Exemple\nPinot Noir\n2021\n75 cl\nVin Rouge",2026);
+        check(scan.bottleMl.equals("750"));check(scan.grapes.equals("Pinot Noir"));check(scan.wineType.equals("Rotwein"));
+        Bottle known=new Bottle();known.name="Pinot Noir";known.producer="Domaine Exemple";known.vintage=2021;
+        check(scan.localCandidates(java.util.Arrays.asList(known)).size()==1);
+        check(new LabelScan("0,75 l\n150 cl",2026).bottleMl.isEmpty());
+        invalid(()->Bottle.suggest(2026,2025,0));invalid(()->Bottle.suggest(2025,2026,3));
+        for(int a=1900;a<=2200;a++) for(int z=a;z<=2200;z++) for(int p=0;p<3;p++) {
+            int[] r=Bottle.suggest(a,z,p);
+            check(a<=r[0]&&r[0]<=r[1]&&r[1]<=z);
+            check(r[0]==a+(int)Math.floor((z-a)*p/3.0));
+            check(r[1]==a+(int)Math.ceil((z-a)*(p+1)/3.0));
+        }
+        Bottle shared=new Bottle();
+        shared.name="Cuvée";shared.producer="Domaine";shared.country="Schweiz";
+        shared.rack=" R1 ";shared.slot=" Fach A ";shared.sharedSlot=true;shared.vintage=2018;
+        shared.drinkFrom=2020;shared.drinkUntil=2030;shared.priceCents=2500L;shared.notes="2018 tasting";
+        shared.validate();check(shared.storageSlot(19).equals("Fach A"));
+        Bottle another=shared.additionalVintage(2020);another.validate();
+        check(another.sharedSlot&&another.rack.equals("R1")&&another.slot.equals("Fach A")&&another.vintage==2020);
+        check(another.priceCents==null&&another.drinkFrom==null&&another.notes.isEmpty());
+        check(!shared.groupKey().equals(another.groupKey()));
+        Bottle same=shared.additionalVintage(2018);same.drinkFrom=2020;same.drinkUntil=2030;same.priceCents=2500L;same.notes="2018 tasting";
+        check(shared.groupKey().equals(same.groupKey()));
+        same.slot="";invalid(same::validate);
+        check(!shared.additionalVintage(2019).groupKey().equals(shared.groupKey()));
+        check(Bottle.volume("750")==750);check(Bottle.volume("")==null);invalid(()->Bottle.volume("0"));invalid(()->Bottle.volume("75.0"));
+        check(Bottle.marketDate("2026-12-22").equals("2026-12-22"));invalid(()->Bottle.marketDate("2026-02-30"));
+        Bottle pricedBottle=new Bottle();pricedBottle.name="Château d'Armailhac";pricedBottle.marketValueCents=4500L;
+        invalid(pricedBottle::validate);pricedBottle.bottleMl=750;invalid(pricedBottle::validate);
+        pricedBottle.marketSource="Example";pricedBottle.marketAsOf="2026-12-22";pricedBottle.validate();
+        Bottle newVintage=pricedBottle.additionalVintage(2018);check(newVintage.bottleMl==750&&newVintage.marketValueCents==null&&newVintage.marketSource.isEmpty());
+        check(MarketSearch.identity("Château d'Armailhac","Château d'Armailhac").equals("Château d'Armailhac"));
+        check(MarketSearch.identity("Barolo","Domaine").equals("Domaine Barolo"));
+        check(MarketSearch.google("Barolo","Domaine",2018,750).contains("Domaine+Barolo+2018+750+ml"));
+        check(MarketSearch.wineSearcher("Barolo","Domaine",2018,true).equals("https://www.wine-searcher.com/find/domaine+barolo/2018/ch/chf"));
+        check(MarketSearch.wineSearcher("A/B","",2016,false).contains("a%2Fb/2016/europe/chf"));
+        Bottle cellarA=new Bottle();cellarA.name="Wine";cellarA.producer="Domaine";cellarA.vintage=2016;cellarA.bottleMl=750;
+        cellarA.rack="A";cellarA.slot="1";cellarA.sharedSlot=true;cellarA.cellar="Home";cellarA.validate();
+        Bottle cellarB=cellarA.additionalVintage(2016);cellarB.cellar="Office";cellarB.validate();
+        check(!cellarA.groupKey().equals(cellarB.groupKey()));check(ResearchKey.id(cellarA).equals(ResearchKey.id(cellarB)));
+        cellarB.vintage=2018;check(!ResearchKey.id(cellarA).equals(ResearchKey.id(cellarB)));
+        cellarB.vintage=2016;cellarB.bottleMl=1500;check(!ResearchKey.id(cellarA).equals(ResearchKey.id(cellarB)));
+        check(cellarA.matchesSearch("home"));check(cellarA.additionalVintage(2020).cellar.equals("Home"));
+        cellarB.cellar="";invalid(cellarB::validate);
+        Bottle priority=new Bottle();priority.name="Test";check(priority.drinkingPriority(2026)==4);
+        priority.drinkFrom=2020;priority.drinkUntil=2025;check(priority.drinkingPriority(2026)==0&&priority.matchesMaturity(7,2026));
+        priority.drinkUntil=2026;check(priority.drinkingPriority(2026)==1&&priority.matchesMaturity(6,2026));
+        priority.drinkUntil=2027;check(priority.drinkingPriority(2026)==1&&priority.matchesMaturity(7,2026));
+        priority.drinkUntil=2028;check(priority.drinkingPriority(2026)==2&&!priority.matchesMaturity(7,2026));
+        priority.drinkFrom=2027;priority.drinkUntil=2027;check(priority.drinkingPriority(2026)==3&&!priority.matchesMaturity(6,2026));
+        priority.consumed=true;check(priority.drinkingPriority(2026)==5&&!priority.matchesMaturity(7,2026));
+        check(!unknown.matchesMaturity(7,2026));
+        RackLayout layout=new RackLayout("Home","A",3,4,"A-",false);
+        check(layout.slot(0).equals("A-01")&&layout.slot(11).equals("A-12"));check(layout.index("a-03")==2);
+        invalid(()->layout.slot(12));invalid(()->new RackLayout("Home","A",30,20,"",false));
+        RackLayout coords=new RackLayout("Home","A",3,4,"A-",true);check(coords.slot(4).equals("A-02-01"));
+        RackLayout wall=new RackLayout("Home","Einzelflaschen",12,24,"",RackLayout.LETTER_ROW);
+        check(wall.slot(0).equals("A-01")&&wall.slot(23).equals("A-24")&&wall.slot(24).equals("B-01")&&wall.slot(287).equals("L-24"));
+        check(java.util.Arrays.equals(wall.batchIndices("A-03",4),new int[]{2,3,24,25}));
+        check(java.util.Arrays.equals(wall.batchIndices("K-04",2),new int[]{243,4}));
+        invalid(()->wall.batchIndices("K-24",2));
+        check(java.util.Arrays.equals(wall.batchIndices("L-04",2),new int[]{267,268}));
+        invalid(()->wall.batchIndices("L-24",2));
+        check(java.util.Arrays.equals(layout.batchIndices("A-04",2),new int[]{3,4}));
+        check(wall.index("l-24")==287&&wall.index("A-25")==-1&&wall.index("M-01")==-1);
+        check(wall.startIndex("A-24",2)==23);check(wall.slot(wall.startIndex("A-24",2)+1).equals("B-01"));
+        invalid(()->wall.startIndex("L-24",2));invalid(()->new RackLayout("Home","Invalid",27,4,"",RackLayout.LETTER_ROW));
+        java.util.HashSet<String> wallSlots=new java.util.HashSet<>();
+        for(int k=0;k<288;k++){check(wallSlots.add(wall.slot(k)));check(wall.index(wall.slot(k))==k);}
+        Bottle taken=new Bottle();taken.cellar="Home";taken.rack="A";taken.slot="A-01";
+        check(layout.firstFree(java.util.Arrays.asList(taken))==1);taken.consumed=true;check(layout.firstFree(java.util.Arrays.asList(taken))==0);
+        Bottle stemA=new Bottle();stemA.name="Example";stemA.producer="Domaine Étoile";stemA.country="France";stemA.region="Burgund";stemA.grapes="Pinot Noir, Chardonnay";
+        Bottle stemB=new Bottle();stemB.name="Test";stemB.producer="domaine étoile";stemB.country="Schweiz";stemB.region="Wallis";stemB.grapes="Pinot Noir / Merlot";stemB.consumed=true;
+        java.util.List<Bottle> stems=java.util.Arrays.asList(stemA,stemB);
+        check(StemSuggestions.of(stems,t->t.producer).size()==1);
+        check(StemSuggestions.matching(StemSuggestions.of(stems,t->t.producer),"etoile").size()==1);
+        check(StemSuggestions.grapes(stems).equals(java.util.Arrays.asList("Chardonnay","Merlot","Pinot Noir")));
+        check(StemSuggestions.regions(stems,"Schweiz").get(0).equals("Wallis"));
+        check(StemSuggestions.regions(stems,"Frankreich").size()==2);
+        check(StemSuggestions.cleanGrapeInput("Pinot Noir, Merlot, ").equals("Pinot Noir, Merlot"));
+        Bottle dashA=new Bottle();dashA.name="Pinot";dashA.producer="Domaine";dashA.cellar="Privat";dashA.rack="A";dashA.vintage=2020;dashA.bottleMl=750;dashA.country="France";dashA.region="Burgund";dashA.marketValueCents=4500L;dashA.priceCents=3000L;dashA.drinkFrom=2022;dashA.drinkUntil=2035;dashA.grapes="Pinot Noir, Pinot Noir";
+        Bottle dashB=dashA.additionalVintage(2020);dashB.bottleMl=1500;dashB.slot="02";dashB.grapes="Pinot Noir, Gamay";
+        Bottle dashC=dashA.additionalVintage(2018);dashC.rack="B";dashC.marketValueCents=8000L;
+        Bottle dashD=dashA.additionalVintage(2016);dashD.consumed=true;dashD.marketValueCents=100000L;
+        java.util.List<Bottle> dashSource=java.util.Arrays.asList(dashA,dashB,dashC,dashD);
+        DashboardStats.Summary stats=DashboardStats.summarize(dashSource,"Privat",null,2026);
+        check(stats.bottles==3&&stats.wines==2&&stats.valued==2&&stats.marketCents==12500L&&stats.priced==1&&stats.purchaseCents==3000L);
+        DashboardStats.Summary scoped=DashboardStats.summarize(dashSource,"Privat","A",2026);
+        check(scoped.bottles==2&&scoped.wines==1&&scoped.valued==1&&scoped.marketCents==4500L);
+        check(stats.maturity[2]==1&&stats.maturity[4]==2&&dashA.matchesMaturity(8,2026));
+        check(DashboardStats.regions(stats.stock,5,true).get(0).value==12500L);
+        check(DashboardStats.grapes(scoped.stock,5).get(0).value==2);
+        check(DashboardStats.summarize(dashSource,"Other",null,2026).bottles==0);
+        System.out.println("Bottle domain checks passed: "+checks);
+    }
+}
+
+
+

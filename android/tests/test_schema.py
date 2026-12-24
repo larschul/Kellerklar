@@ -1,0 +1,188 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Exercise actual schema and migration SQL with desktop SQLite (not an Android runtime test)."""
+import pathlib
+import re
+import sqlite3
+
+source = pathlib.Path(__file__).resolve().parents[1] / "app/src/main/java/ch/kellerklar/local/CellarDb.java"
+statements = re.findall(r'db.execSQL\("([^"]+)"\)', source.read_text())
+creation = [x for x in statements if x.startswith("CREATE ")]
+migration = [x for x in statements if x.startswith("ALTER TABLE")]
+drops = [x for x in statements if x.startswith("DROP ")]
+db = sqlite3.connect(":memory:")
+for statement in creation:
+    db.execute(statement)
+
+def add(conn, rack, slot, consumed=0, shared=0, vintage=None, name="Wine"):
+    return conn.execute(
+        "INSERT INTO bottles(producer,name,rack,slot,rackKey,slotKey,notes,consumed,sharedSlot,vintage) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        ("", name, rack, slot, rack.strip().lower(), slot.strip().lower(), "", consumed, shared, vintage),
+    ).lastrowid
+
+def rejected(fn):
+    try:
+        fn()
+    except sqlite3.IntegrityError:
+        return
+    raise AssertionError("Location conflict accepted")
+
+# Migration from each previous schema; preserve original metadata, image, and occupied slot.
+for version in (1,2,3,4,5,6):
+    old=sqlite3.connect(":memory:")
+    legacy_create=creation[0].replace(", wineSource TEXT NOT NULL DEFAULT ''","")
+    if version<6:legacy_create=legacy_create.replace(", criticReviews TEXT NOT NULL DEFAULT '[]'","")
+    if version<5:legacy_create=re.sub(r", cellar TEXT NOT NULL DEFAULT 'Mein Keller', cellarKey TEXT NOT NULL DEFAULT 'mein keller'","",legacy_create)
+    if version<4:
+        legacy_create=re.sub(r", (bottleMl|marketLowCents|marketValueCents) INTEGER|, (marketSource|marketAsOf) TEXT NOT NULL DEFAULT ''","",legacy_create)
+    if version<3:
+        legacy_create=re.sub(r", sharedSlot INTEGER NOT NULL DEFAULT 0 CHECK\(sharedSlot IN \(0,1\)\)","",legacy_create)
+    if version==1:
+        legacy_create=re.sub(r", (country|region|grapes|wineType) TEXT NOT NULL DEFAULT ''","",legacy_create)
+    old.execute(legacy_create)
+    if version<3:
+        old.execute("CREATE UNIQUE INDEX unique_active_slot ON bottles(rackKey,slotKey) WHERE consumed=0 AND rackKey<>'' AND slotKey<>''")
+    else:
+        for statement in creation[1:]:
+            if statement.startswith("CREATE TABLE"):continue
+            old.execute(statement.replace("cellarKey,","").replace("cellarKey=NEW.cellarKey AND ","") if version<5 else statement)
+    old.execute("INSERT INTO bottles(producer,name,rack,slot,rackKey,slotKey,notes,photo) VALUES('Domaine','Historic','A','01','a','01','note',?)",(b"photo",))
+    if version>=2:old.execute("UPDATE bottles SET country='France',region='Burgund',grapes='Pinot Noir',wineType='Rotwein'")
+    if version>=3:
+        add(old,"B","Box",shared=1,vintage=2021);add(old,"B","Box",shared=1,vintage=2022)
+    if version>=4:
+        old.execute("UPDATE bottles SET bottleMl=750,marketLowCents=4200,marketValueCents=4500,marketSource='Example',marketAsOf='2026-12-22' WHERE name='Historic'")
+    for statement in migration:
+        field=statement.split(" ADD COLUMN ")[1].split()[0]
+        if field=="wineSource" or (version<6 and field=="criticReviews") or (version<5 and field in ("cellar","cellarKey")) or (version<4 and field in ("bottleMl","marketLowCents","marketValueCents","marketSource","marketAsOf")) or (version<3 and field=="sharedSlot") or (version==1 and field in ("country","region","grapes","wineType")):
+            old.execute(statement)
+    for statement in drops:old.execute(statement)
+    for statement in creation[1:]:old.execute(statement)
+    geo=("France","Burgund","Pinot Noir","Rotwein") if version>=2 else ("","","","")
+    market=(750,4200,4500,"Example","2026-12-22") if version>=4 else (None,None,None,"","")
+    assert old.execute("SELECT name,notes,photo,sharedSlot,country,region,grapes,wineType,bottleMl,marketLowCents,marketValueCents,marketSource,marketAsOf,cellar,cellarKey FROM bottles WHERE name='Historic'").fetchone()==("Historic","note",b"photo",0,*geo,*market,"Mein Keller","mein keller")
+    assert old.execute("SELECT criticReviews FROM bottles WHERE name='Historic'").fetchone()==("[]",)
+    assert old.execute("SELECT wineSource FROM bottles WHERE name='Historic'").fetchone()==("",)
+    if version>=3:assert old.execute("SELECT count(*) FROM bottles WHERE sharedSlot=1 AND rackKey='b'").fetchone()[0]==2
+    rejected(lambda:add(old,"a","01",shared=1))
+    old.execute("UPDATE bottles SET consumed=1")
+    add(old,"a","01",shared=1);add(old,"A","01",shared=1)
+print("SQLite: v1–v6 migration preserves market fields, photos, storage rules and sets default cellar.")
+
+# Single positions remain unique; consumed records release a position.
+a=add(db,"A","1")
+rejected(lambda:add(db,"a","1"))
+db.execute("UPDATE bottles SET consumed=1 WHERE id=?",(a,))
+add(db,"a","1")
+add(db,"","")
+add(db,"","")
+db.commit()
+# Full multi-bottle insertion rolls back if a later slot is already occupied.
+try:
+    with db:
+        add(db,"A","2")
+        add(db,"a","1")
+except sqlite3.IntegrityError:
+    pass
+assert db.execute("SELECT count(*) FROM bottles WHERE rackKey='a' AND slotKey='2'").fetchone()[0]==0
+
+# Multiple vintage groups and distinct wines can occupy the same large compartment.
+x=add(db,"B","Box",shared=1,vintage=2018)
+y=add(db,"b","box",shared=1,vintage=2018)
+z=add(db,"B","BOX",shared=1,vintage=2020)
+add(db,"B","Box",shared=1,vintage=2021,name="Other wine")
+rejected(lambda:add(db,"B","box"))
+rejected(lambda:add(db,"A","1",shared=1))
+rejected(lambda:db.execute("UPDATE bottles SET sharedSlot=0 WHERE id=?",(x,)))
+db.execute("UPDATE bottles SET consumed=1 WHERE id=?",(x,))
+assert db.execute("SELECT vintage,count(*) FROM bottles WHERE rackKey='b' AND slotKey='box' AND consumed=0 GROUP BY vintage ORDER BY vintage").fetchall()==[(2018,1),(2020,1),(2021,1)]
+# Moving a bottle into another occupied compartment with mixed location types fails.
+rejected(lambda:db.execute("UPDATE bottles SET rack='A',slot='1',rackKey='a',slotKey='1' WHERE id=?",(z,)))
+db.commit()
+before=db.execute("SELECT count(*) FROM bottles").fetchone()[0]
+try:
+    with db:
+        add(db,"B","box",shared=1,vintage=2022)
+        add(db,"B","box",shared=0,vintage=2022)
+except sqlite3.IntegrityError:
+    pass
+assert db.execute("SELECT count(*) FROM bottles").fetchone()[0]==before
+print("SQLite: shared bins, mixed vintages/wines, conflict guards, individual consumption and rollback passed.")
+
+
+# Identical rack/slot names in distinct cellars do not conflict.
+def add_cellar(conn,cellar,rack,slot,shared=0):
+    return conn.execute("INSERT INTO bottles(producer,name,rack,slot,rackKey,slotKey,notes,cellar,cellarKey,sharedSlot) VALUES(?,?,?,?,?,?,?,?,?,?)",
+      ("","Wine",rack,slot,rack.lower(),slot.lower(),"",cellar,cellar.strip().lower(),shared)).lastrowid
+add_cellar(db,"Other cellar","A","1")
+rejected(lambda:add_cellar(db,"other cellar","a","1"))
+c=add_cellar(db,"Third cellar","B","Box",1)
+add_cellar(db,"third cellar","b","box",1)
+rejected(lambda:add_cellar(db,"THIRD CELLAR","B","Box",0))
+rejected(lambda:db.execute("UPDATE bottles SET cellar='Mein Keller',cellarKey='mein keller',rack='A',slot='1',rackKey='a',slotKey='1' WHERE id=?",(c,)))
+print("SQLite: cellar-scoped location uniqueness, shared compartment and moving conflicts passed.")
+
+# Configured racks are unique per cellar; critic review data is independent of notes.
+db.execute("INSERT INTO rack_layouts VALUES(?,?,?,?,?,?,?,?)",("Home","A","home","a",6,8,"A-",0))
+db.execute("INSERT INTO rack_layouts VALUES(?,?,?,?,?,?,?,?)",("Other","A","other","a",6,8,"A-",0))
+rejected(lambda:db.execute("INSERT INTO rack_layouts VALUES(?,?,?,?,?,?,?,?)",("HOME","a","home","a",6,8,"A-",0)))
+db.execute("UPDATE bottles SET criticReviews=? WHERE id=?",('[{"critic":"Example"}]',c))
+assert db.execute("SELECT notes,criticReviews FROM bottles WHERE id=?",(c,)).fetchone()==("",'[{"critic":"Example"}]')
+print("SQLite: rack settings scoped by cellar, separate critic metadata passed.")
+
+# Lettered wall preserves the numbering mode in the existing integer column.
+db.execute("INSERT INTO rack_layouts VALUES(?,?,?,?,?,?,?,?)",("Home","Einzelflaschen","home","einzelflaschen",12,24,"",2))
+assert db.execute("SELECT rows,cols,prefix,coordinate FROM rack_layouts WHERE rack='Einzelflaschen'").fetchone()==(12,24,"",2)
+a=add_cellar(db,"Home","Einzelflaschen","A-24")
+b=add_cellar(db,"Home","Einzelflaschen","B-01")
+rejected(lambda:add_cellar(db,"home","einzelflaschen","b-01"))
+db.execute("UPDATE bottles SET consumed=1 WHERE id=?",(a,))
+add_cellar(db,"Home","Einzelflaschen","A-24")
+print("SQLite: lettered wall settings, unique row/column positions and released slots passed.")
+
+# Deleting a cellar affects its own bottles (including archived entries) and layouts only.
+db.commit()
+before_other=db.execute("SELECT count(*) FROM bottles WHERE cellarKey<>'home'").fetchone()[0]
+before_home=db.execute("SELECT count(*) FROM bottles WHERE cellarKey='home'").fetchone()[0]
+try:
+    with db:
+        removed=db.execute("DELETE FROM bottles WHERE cellarKey=?",("home",)).rowcount
+        assert removed==before_home
+        db.execute("DELETE FROM rack_layouts WHERE cellarKey=?",("home",))
+        raise RuntimeError("simulate rollback")
+except RuntimeError:
+    pass
+assert db.execute("SELECT count(*) FROM bottles WHERE cellarKey='home'").fetchone()[0]==before_home
+assert db.execute("SELECT count(*) FROM rack_layouts WHERE cellarKey='home'").fetchone()[0]==2
+with db:
+    db.execute("DELETE FROM bottles WHERE cellarKey=?",("home",))
+    db.execute("DELETE FROM rack_layouts WHERE cellarKey=?",("home",))
+assert db.execute("SELECT count(*) FROM bottles WHERE cellarKey='home'").fetchone()[0]==0
+assert db.execute("SELECT count(*) FROM bottles WHERE cellarKey<>'home'").fetchone()[0]==before_other
+assert db.execute("SELECT count(*) FROM rack_layouts WHERE cellarKey='other'").fetchone()[0]==1
+print("SQLite: cellar deletion is scoped; rollback preserves records and racks.")
+
+
+# Location-only updates and multi-withdrawal leave historical metadata and photos intact.
+u=add_cellar(db,"Privat","Kartons","Fach 1",1)
+v=add_cellar(db,"Privat","Kartons","Fach 1",1)
+w=add_cellar(db,"Privat","Kartons","Fach 1",1)
+db.execute("UPDATE bottles SET name='Pinot',vintage=2021,notes='Tasting',photo=?,priceCents=3300 WHERE id=?", (b"image",u))
+db.commit()
+try:
+    with db:
+        for ident in (u,-1):
+            if db.execute("UPDATE bottles SET consumed=1 WHERE id=? AND consumed=0",(ident,)).rowcount!=1:
+                raise RuntimeError("stale selection")
+except RuntimeError:
+    pass
+assert db.execute("SELECT consumed FROM bottles WHERE id=?",(u,)).fetchone()==(0,)
+with db:
+    for ident in (v,w):
+        assert db.execute("UPDATE bottles SET consumed=1 WHERE id=? AND consumed=0",(ident,)).rowcount==1
+assert db.execute("SELECT count(*) FROM bottles WHERE cellarKey='privat' AND consumed=0").fetchone()==(1,)
+with db:
+    assert db.execute("UPDATE bottles SET cellar=?,cellarKey=?,rack=?,rackKey=?,slot=?,slotKey=?,sharedSlot=? WHERE id=? AND consumed=0",
+        ("Jahrgang","jahrgang","Regal","regal","A-01","a-01",0,u)).rowcount==1
+assert db.execute("SELECT name,vintage,notes,photo,priceCents,cellarKey,slotKey FROM bottles WHERE id=?",(u,)).fetchone()==("Pinot",2021,"Tasting",b"image",3300,"jahrgang","a-01")
+assert db.execute("SELECT count(*) FROM bottles WHERE cellarKey='privat' AND consumed=1").fetchone()==(2,)
+print("SQLite: partial withdrawal, stale-selection rollback and location-only move preserve metadata and photo.")

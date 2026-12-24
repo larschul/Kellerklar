@@ -1,0 +1,108 @@
+# Kellerklar – Android-only (0.1-alpha)
+
+## 0.7-alpha — urgent drinking priorities and intake efficiency
+
+- Dashboard highlights the earliest ending known drinking windows, scoped to the chosen cellar, with grouped quantities and locations. Overdue, ending in this/next calendar year, ready, later, and unknown are separate. This is not a spoilage prediction or forecast.
+- Tap urgent/unknown counts to filter; set the window for a grouped shared-bin entry in a single transaction. No new database fields or format changes.
+- Capturing a label keeps the photo without opening the OCR dialog. OCR remains explicitly opt-in. Search and reuse existing wine identity metadata without copying vintage, quantity, price, photo or location.
+- Same release signing certificate as 0.6; APK signing is done outside GitHub. Confirm actual backup restore and in-place update on the target Android before trusting real collection data. Research-based drinking windows and catalog matching are not implemented in 0.7.
+
+The Android-only delivery is a separate native Android module in `android/`. It does not require Cellarion's Docker services, a login, a hosting subscription, a network permission or a continuously running service. The original AGPL-3.0 Cellarion fork and the web proof of concept remain intact. The already-tested personal-peak algorithm is ported from `frontend/src/utils/personalPeak.mjs`; the other existing web features must be adapted to local storage rather than assumed to work automatically. This is a new local client, not the Cellarion hosted app or a clone of InVintory.
+
+## 0.6-alpha — separate cellars and research exchange
+
+- Each bottle belongs to a named cellar. Location uniqueness is scoped to cellar + rack + slot, so the same position name can coexist in different cellars. Select one cellar or all; save-and-continue keeps the cellar. Older data migrates to "Mein Keller". Database/JSON v5, CSV includes cellar.
+- ChatGPT research: choose up to 12 wine/vintage/volume identities, copy or share the prompt, then paste the structured JSON reply. The prompt includes wine identity only, not locations or inventory counts. Stable identity hashes separate vintages and volumes. A result must have prices and a source URL/date; verify every offer and intentionally select each proposal before applying. Only matching active bottles in current cellar scope are updated, atomically. No automatic external API or web scraping; prices supplied by the research assistant are not independently verified by Kellerklar.
+- The permanent release certificate is SHA-256 CA:60:BA:9F:C4:2D:2F:9B:9F:32:C4:6B:75:F5:90:D8:C6:FE:1C:F0:E7:49:89:C0:52:01:7F:DE:A5:4C:FF:B9. The encrypted PKCS12 key must remain private; the owner keeps the passphrase separately. Debug CI artifacts are NOT the final installation files. Local signing: java -jar apksigner.jar sign --ks <private-keystore> --ks-key-alias kellerklar --ks-pass file:<private-passfile> --key-pass file:<private-passfile> --out <release.apk> <debug.apk>; verify using apksigner verify --verbose --print-certs. The old debug-signed app requires backup/reinstall once; future packages must use the same certificate. Never push passwords or private keys.
+- Device acceptance: restore v3–v5 JSON, compare counts/photos; add same rack/slot in two independent cellars; confirm switch and filtering; verify research import with current IDs, user-selected proposals only; check re-export. In-place updates still need a device test.
+
+## 0.5-alpha — free vintage-specific market research
+
+- Wine-Searcher Switzerland/Europe and Google Switzerland open in the user's browser with the exact wine identity, vintage, and (Google) bottle volume. Wine-Searcher may broaden a search; compare the actual vintage and volume before copying any result. No scraping, paid API, or background network access.
+- Enter the lowest offer actually found and an optional manually estimated market value in CHF per bottle, separately from purchase price. Store source and date, and display total known estimated market value and coverage. Quotes are not guaranteed sales values. The new volume field defaults to 750 ml for new intake; old records remain unknown until confirmed. Group prices can be set once for matching bottles.
+- Database v4, JSON v4 and CSV preserve market fields; JSON v1/v2/v3 import remains supported. Existing data has no assumed market values.
+
+## 0.4-alpha — shared compartments and mixed vintages (22 December 2026)
+
+- Select Grossfach for a named location that accepts multiple physical bottles. Different vintages and different wines can share the exact same rack and compartment. Existing individual slots remain unique; mixing individual and shared location types at an occupied location is blocked.
+- Additional vintages of the same wine are entered with year and quantity, in one atomic transaction. Common wine identity and location are inherited; photo, price, notes and drinking window are not copied to other vintages.
+- Save & continue retains the named compartment for the next wine. Identical physical bottles in shared compartments are grouped in the overview by vintage and metadata; edit or consume one bottle from the group. They remain individually persisted. Filter by compartment or rack.
+- Database v3 migration preserves old records and photos. JSON v3 and CSV include location type; v1/v2 JSON import assumes individual slots.
+- Device acceptance: add three 2018 and two 2020 bottles in the same compartment; add a different wine there; consume one; verify remaining counts, filters, and v3 export/restore. Test an individual-slot collision and reject attempts to mix storage types. Debug APK signing compatibility is not proven; export before any update.
+
+## 0.3-alpha — geography, label OCR and filters (22 December 2026)
+
+- Country, wine region, grapes and wine type are optional local fields. Database v2 migrates v1 without deleting records or photos; JSON v2 exports all new fields, imports v1 with those fields empty. CSV includes them.
+- Filter by country, region, wine type, grape selection, rack, year and drinking-window status; combine filters with search and sort by drinking-window end, vintage, provenance, producer or name. "Jetzt trinkbereit" includes the personal window; unknown windows are not guessed.
+- Scan a photographed or selected label with bundled on-device Latin-script ML Kit OCR. Review text lines for wine name and producer; confirm suggestions for a unique plausible vintage and recognized explicit country/region. These are limited heuristics, not a wine registry or research service. Photos do not need to be uploaded. No automatic maturity forecast.
+- Test offline photo recognition with frontal labels under good light, verify review choices and test v1 restore and v2 backup/export on the intended device before using real data. Debug signing compatibility remains unproven; export and verify backups before switching versions.
+
+## 0.2-alpha — archive intake (22 December 2026)
+
+- Enter one or up to 200 identical physical bottles at once; numbered slots increment while preserving leading zeroes. The entire batch is rolled back on any occupied slot. One chosen label photo applies to each bottle in the batch.
+- Camera capture through an app-private temporary URI with restricted grants, or system photo picker. No camera/network permission required. Check the camera integration on the Xiaomi; OCR is not implemented. The chosen image is compressed and attached only upon saving.
+- Core inputs first, optional tasting/drinking-window details expandable; save and continue with suggested next slot.
+- Stream the v1 JSON backup (including photos) row-by-row and restore transactionally without the former 24 MB collection limit. CSV is a separate readable archive without photos, not a full restore format. Backups are plaintext. No database schema change.
+- Build is not device acceptance. Before real intake: use three dummy bottles, confirm group slot collision rollback, take/pick photo, restart app, export JSON to Documents, confirm restore and photo, export CSV. Then remove dummy records and export real inventory in regular dated backups. Do not uninstall/clear storage until a verified export and restore path are available.
+- Permanent signing still pending; CI debug keys are ephemeral. Export a verified backup before any version transition; do not attempt a destructive reinstall if an update is rejected. No production data should be trusted solely to this alpha.
+
+## Initial alpha (0.1 history)
+
+- One record per physical bottle (NV or vintage); manual input; search and consumption archive.
+- Optional named rack and single slot; duplicate occupied slots are rejected case-insensitively; consuming a bottle frees its slot.
+- Manually entered drinking window; optional preference-based subdivision (not a maturity prediction).
+- Private tasting notes and CHF purchase price; summed known acquisition prices, not resale valuation.
+- Photo attachment from Android's document picker after saving a bottle. JPEG compressed and stored locally, no external uploads. Direct camera capture was absent in 0.1; OCR and label matching remain unimplemented.
+- Explicit JSON full backup/restore (including images, former 0.1 limit 24 MB); restore replaces all records in one transaction. There is no automatic sync. Backups are plaintext. Save them outside the app and verify the restore with dummy data first.
+
+Storage uses SQLite in app-private storage. OS automatic backup is deliberately disabled. Uninstall or Clear storage deletes the database. No real collection data should be entrusted to this alpha until install, backup/restore and a signed in-place update are proven on an Android device. Export before every alpha update. Debug APKs from ephemeral CI runners can have different signing keys and cannot reliably update each other. A private permanent signing key, a safe key backup and a tested migration strategy are required before beta. Never commit keystores or passwords to the public repository.
+
+## Build and test
+
+Requirements: JDK 17, Gradle 8.9, Android SDK Platform 35 and Build Tools 35.0.0. Android minimum 8.0 (API 26), target 35. From repository root:
+
+```sh
+mkdir -p /tmp/kellerklar-tests
+javac -d /tmp/kellerklar-tests android/app/src/main/java/ch/kellerklar/local/Bottle.java android/app/src/main/java/ch/kellerklar/local/LabelScan.java android/app/src/main/java/ch/kellerklar/local/MarketSearch.java android/app/src/main/java/ch/kellerklar/local/ResearchKey.java android/tests/BottleTest.java
+java -cp /tmp/kellerklar-tests ch.kellerklar.local.BottleTest
+python3 android/tests/test_schema.py
+gradle -p android --no-daemon :app:assembleDebug
+```
+
+APK: `android/app/build/outputs/apk/debug/app-debug.apk`. A successful build alone is not a device test.
+
+### Manual alpha acceptance (dummy data only)
+1. Install APK on a test Android phone, switch to airplane mode, start app without login.
+2. Add a 2021 wine in rack A / slot 01, optional purchase price, notes and drinking window. Save. Add another bottle at A / 01 and check it is rejected.
+3. Search by vintage and rack, mark first bottle consumed, add another at the freed location. Check archive and current totals.
+4. Attach an image from Android storage, close and reopen app; check persistence and photo.
+5. Export JSON to a safe local location. Add another bottle. Restore backup after confirmation; confirm exact previous inventory and photo.
+6. Attempt invalid or duplicate-slot JSON restore; old inventory must survive. Test process recreation and device reboot.
+7. Check application launch, UI and storage on the intended Xiaomi device, and in-place update with stable key before beta.
+
+## Further implementation priority
+1. First validate build, installation, data persistence and secure long-term updates. Add migration and large/streaming backups.
+2. Camera capture and on-device OCR; user verification of producer, wine and vintage, optional registry lookup only with consent and under the source's terms.
+3. Drinking window research with provenance, per-vintage suggestions, local alerts.
+4. Visual rack grids and individual bottle positions, then 3D cellar view.
+5. Collection value estimates with source/date and manual override; richer tasting notes/import.
+
+The Android module is licensed under the repository's AGPL-3.0 license. It uses Android framework APIs and no online service by default.
+
+
+
+## 0.19-alpha — UX and intake workflow redesign
+
+- A focused start screen with search, intake, removal, shelves, drinking priority and a separate statistics screen. A four-item persistent navigation row gives direct access to stock and rack controls.
+- Inventory cards have an explicit removal action (confirmation and archive), a contextual action menu, and smaller result pages; the search redraw is debounced. Purchase prices, market estimates, critic metadata and notes remain in the wine's editable details.
+- Intake offers a photo attachment with explicit OCR/AI reading, compact wine and location fields, and collapsible optional scan and detail sections. Saving closes the form or continues at the next position; the originating rack reopens on close. Normal photo preparation and rack thumbnails no longer block the main UI thread.
+- Last used cellar and selected cellar are local preferences only. Data schema 7, backup format 8, application ID and all existing bottle and rack addresses remain unchanged. Multiple bottles in a configured wall now follow the same module-column order as serial intake; normal batches cannot spill into row L.
+- Device acceptance: export a JSON backup first. Install using the same permanent certificate, never uninstall for an update. Test ordinary and serial photo intake, a mixed-vintage shared bin, multiple bottles beginning A-03, an explicit L-row insertion, watch the occupied slot conflict, return from a rack, search with a large inventory, consumption and archive, and re-export. Verify saved inventory counts and photos before/after.
+
+
+## 0.20-alpha — practical cellar work
+
+- Shelf navigation lists configured individual grids and existing active unconfigured shelves, carton racks and shared compartments, including bottles without a location. Counts are derived from the stock; cellar and compartment filters lead directly to the matching wines.
+- From the inventory or an occupied grid cell, remove a bottle or move it to a new location without opening the long wine form. Shared-bin groups allow a quantity to be archived atomically. A stale bottle or invalid count cancels the transaction. Moving changes only the location columns and rejects occupied, incompatible or invalid targets, including legacy coordinate aliases.
+- Existing shared compartments can be filled directly. Search from Start clears old filters but respects the selected cellar. Returning from stock operations retains the list position and loaded page where possible. Long-press on a rack cell opens the same action menu as a tap, rather than a deletion prompt.
+- Schema 7, backup format 8, app ID and label photos remain unchanged. Device acceptance still required: backup first; use the permanent signing certificate; verify counts, existing pictures and metadata, shared-bin partial withdrawal, cross-cellar move, occupied target rejection, reserved L row, and return navigation on the Xiaomi.
