@@ -90,3 +90,11 @@ APK: `android/app/build/outputs/apk/debug/app-debug.apk`. A successful build alo
 The Android module is licensed under the repository's AGPL-3.0 license. It uses Android framework APIs and no online service by default.
 
 
+
+## 0.19-alpha — UX and intake workflow redesign
+
+- A focused start screen with search, intake, removal, shelves, drinking priority and a separate statistics screen. A four-item persistent navigation row gives direct access to stock and rack controls.
+- Inventory cards have an explicit removal action (confirmation and archive), a contextual action menu, and smaller result pages; the search redraw is debounced. Purchase prices, market estimates, critic metadata and notes remain in the wine's editable details.
+- Intake offers a photo attachment with explicit OCR/AI reading, compact wine and location fields, and collapsible optional scan and detail sections. Saving closes the form or continues at the next position; the originating rack reopens on close. Normal photo preparation and rack thumbnails no longer block the main UI thread.
+- Last used cellar and selected cellar are local preferences only. Data schema 7, backup format 8, application ID and all existing bottle and rack addresses remain unchanged. Multiple bottles in a configured wall now follow the same module-column order as serial intake; normal batches cannot spill into row L.
+- Device acceptance: export a JSON backup first. Install using the same permanent certificate, never uninstall for an update. Test ordinary and serial photo intake, a mixed-vintage shared bin, multiple bottles beginning A-03, an explicit L-row insertion, watch the occupied slot conflict, return from a rack, search with a large inventory, consumption and archive, and re-export. Verify saved inventory counts and photos before/after.

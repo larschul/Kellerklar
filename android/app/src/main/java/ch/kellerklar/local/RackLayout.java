@@ -73,6 +73,18 @@ final class RackLayout {
         }
         return order.stream().mapToInt(Integer::intValue).toArray();
     }
+    /** Batch positions follow the same physical order as serial intake.
+     * Normal bottles never cross into the reserved large-bottle row. */
+    int[] batchIndices(String first,int count){
+        int start=index(first);
+        if(start<0||count<1)throw new IllegalArgumentException("Ungültiger Startplatz oder Anzahl.");
+        int[] order=intakeOrder(reserved(start));
+        for(int i=0;i<order.length;i++)if(order[i]==start){
+            if(count>order.length-i)throw new IllegalArgumentException("Nicht genügend Plätze in dieser Einräumreihenfolge.");
+            return java.util.Arrays.copyOfRange(order,i,i+count);
+        }
+        throw new IllegalArgumentException("Startplatz ausserhalb der Einräumreihenfolge.");
+    }
     int serialNext(List<Bottle> bottles,int current){
         if(current<0||current>=slots.length)throw new IllegalArgumentException("Ungültiger Startplatz.");
         Bottle[] found=occupied(bottles);boolean after=false;

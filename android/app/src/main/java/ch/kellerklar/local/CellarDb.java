@@ -95,7 +95,7 @@ final class CellarDb extends SQLiteOpenHelper {
         int total=0;
         List<RackLayout> layouts=racks();
         RackLayout[] assigned=new RackLayout[batches.size()];
-        int[] starts=new int[batches.size()];
+        int[][] positions=new int[batches.size()][];
         for(int j=0;j<batches.size();j++){
             Bottle b=batches.get(j);int quantity=quantities.get(j);
             if(quantity<1||quantity>200||(b.id!=0&&(quantity!=1||batches.size()!=1)))
@@ -103,7 +103,7 @@ final class CellarDb extends SQLiteOpenHelper {
             b.validate();
             for(RackLayout layout:layouts)if(Bottle.matchesValue(b.cellar,layout.cellar)&&Bottle.matchesValue(b.rack,layout.rack)){
                 if(b.sharedSlot)throw new IllegalArgumentException("Dieses Regal hat nur Einzelplätze.");
-                assigned[j]=layout;starts[j]=layout.startIndex(b.slot,quantity);break;
+                assigned[j]=layout;positions[j]=layout.batchIndices(b.slot,quantity);break;
             }
             if(assigned[j]==null)b.storageSlot(quantity-1);
             if(batches.size()>1 && (!b.sharedSlot||!Bottle.normalize(b.cellar).equals(Bottle.normalize(batches.get(0).cellar))||!Bottle.normalize(b.rack).equals(Bottle.normalize(batches.get(0).rack))
@@ -121,7 +121,7 @@ final class CellarDb extends SQLiteOpenHelper {
                 if(layout==null||incoming.consumed)continue;
                 for(Bottle existing:stock)if(existing.id!=incoming.id&&layout.contains(existing)){
                     int pos=layout.index(existing.slot);
-                    if(pos>=starts[j]&&pos<starts[j]+quantities.get(j))
+                    for(int planned:positions[j])if(pos==planned)
                         throw new IllegalArgumentException("Einzelplatz "+layout.slot(pos)+" ist bereits belegt.");
                 }
             }
@@ -130,7 +130,7 @@ final class CellarDb extends SQLiteOpenHelper {
                 Bottle b=batches.get(j);String first=b.slot;
                 try{
                     for(int i=0;i<quantities.get(j);i++){
-                        b.slot=assigned[j]!=null?assigned[j].slot(starts[j]+i):b.sharedSlot?first:Bottle.batchSlot(first,i);
+                        b.slot=assigned[j]!=null?assigned[j].slot(positions[j][i]):b.sharedSlot?first:Bottle.batchSlot(first,i);
                         ContentValues v=values(b);
                         if(j==0&&picture!=null)v.put("photo",picture);
                         long id;

@@ -140,6 +140,12 @@ public final class BottleTest {
         RackLayout coords=new RackLayout("Home","A",3,4,"A-",true);check(coords.slot(4).equals("A-02-01"));
         RackLayout wall=new RackLayout("Home","Einzelflaschen",12,24,"",RackLayout.LETTER_ROW);
         check(wall.slot(0).equals("A-01")&&wall.slot(23).equals("A-24")&&wall.slot(24).equals("B-01")&&wall.slot(287).equals("L-24"));
+        check(java.util.Arrays.equals(wall.batchIndices("A-03",4),new int[]{2,3,24,25}));
+        check(java.util.Arrays.equals(wall.batchIndices("K-04",2),new int[]{243,4}));
+        invalid(()->wall.batchIndices("K-24",2));
+        check(java.util.Arrays.equals(wall.batchIndices("L-04",2),new int[]{267,268}));
+        invalid(()->wall.batchIndices("L-24",2));
+        check(java.util.Arrays.equals(layout.batchIndices("A-04",2),new int[]{3,4}));
         check(wall.index("l-24")==287&&wall.index("A-25")==-1&&wall.index("M-01")==-1);
         check(wall.startIndex("A-24",2)==23);check(wall.slot(wall.startIndex("A-24",2)+1).equals("B-01"));
         invalid(()->wall.startIndex("L-24",2));invalid(()->new RackLayout("Home","Invalid",27,4,"",RackLayout.LETTER_ROW));

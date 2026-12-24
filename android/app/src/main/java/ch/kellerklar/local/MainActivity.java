@@ -63,7 +63,26 @@ public final class MainActivity extends Activity {
     private String query="";
     private String selectedCellar=null;
     private List<Bottle> bottles=new ArrayList<>();
-    private int visibleLimit=80;
+    private static final int PAGE_SIZE=36;
+    private int visibleLimit=PAGE_SIZE;
+    private boolean statistics=false;
+    private String returnRackCellar,returnRackName;
+    private Runnable pendingSearch;
+    private ScrollView currentScroll;
+    private int inventoryScroll;
+    private ArrayList<String> initialDraft;
+    private boolean initialShared;
+    private boolean formDirty(){
+        if(pendingPicture!=null||!extraVintages.isEmpty()||sharedBox!=null&&sharedBox.isChecked()!=initialShared)return true;
+        if(initialDraft==null||draftFields.size()<initialDraft.size())return true;
+        for(int i=0;i<initialDraft.size();i++)if(!initialDraft.get(i).equals(val(draftFields.get(i))))return true;
+        return false;
+    }
+    private android.content.SharedPreferences uiPrefs(){return getSharedPreferences("kellerklar_ui",MODE_PRIVATE);}
+    private void cancelSearch(){
+        if(pendingSearch!=null&&search!=null)search.removeCallbacks(pendingSearch);
+        pendingSearch=null;
+    }
     private final String[] filterNames={"Land","Region","Weintyp","Rebsorten","Regal","Jahrgang","Fach / Platz"};
     private String[] filters=new String[filterNames.length];
     private int maturityFilter=0, sortOrder=0;
@@ -94,8 +113,11 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         db=new CellarDb(this);
+        selectedCellar=uiPrefs().getString("selectedCellar",null);
         if(state!=null) {
             serialCapture=state.getBoolean("serialCapture");
+            statistics=state.getBoolean("statistics");
+            returnRackCellar=state.getString("returnRackCellar");returnRackName=state.getString("returnRackName");
             history=state.getBoolean("history");dashboard=state.getBoolean("dashboard",!history);dashboardRack=state.getString("dashboardRack"); query=state.getString("query","");selectedCellar=state.getString("selectedCellar");
             String[] saved=state.getStringArray("filters");
             if(saved!=null&&saved.length==filters.length)filters=saved;
@@ -127,6 +149,7 @@ public final class MainActivity extends Activity {
         out.putBoolean("history",history);out.putBoolean("dashboard",dashboard);out.putString("dashboardRack",dashboardRack); out.putString("query",query);out.putString("selectedCellar",selectedCellar);
         out.putStringArray("filters",filters); out.putInt("maturityFilter",maturityFilter); out.putInt("sortOrder",sortOrder);
         out.putBoolean("editing",editing);out.putBoolean("serialCapture",serialCapture);
+        out.putBoolean("statistics",statistics);out.putString("returnRackCellar",returnRackCellar);out.putString("returnRackName",returnRackName);
         if(editing&&currentBottle!=null){
             out.putLong("bottleId",currentBottle.id);
             ArrayList<String> values=new ArrayList<>();
@@ -140,6 +163,7 @@ public final class MainActivity extends Activity {
         super.onSaveInstanceState(out);
     }
     @Override protected void onDestroy() {
+        cancelSearch();
         if(localVision!=null)localVision.close();
         if(modelCancel!=null)modelCancel.set(true);
         db.close();super.onDestroy();
@@ -151,6 +175,7 @@ public final class MainActivity extends Activity {
         GradientDrawable d=new GradientDrawable(); d.setColor(color); d.setCornerRadius(dp(radius)); return d;
     }
     private void base() {
+        cancelSearch();
         root=vertical(); root.setBackgroundColor(BG);
         root.setOnApplyWindowInsetsListener((v,insets)->{
             int l=insets.getSystemWindowInsetLeft(),t=insets.getSystemWindowInsetTop(),r=insets.getSystemWindowInsetRight(),b=insets.getSystemWindowInsetBottom();
@@ -165,12 +190,19 @@ public final class MainActivity extends Activity {
     private void gap(LinearLayout parent,int n) { View v=new View(this); parent.addView(v,new LinearLayout.LayoutParams(1,dp(n))); }
     private Button button(String text,boolean primary,Runnable run) {
         Button b=new Button(this); b.setText(text); b.setAllCaps(false); b.setTextSize(15);
-        b.setTextColor(primary?WHITE:WINE); b.setBackground(rounded(primary?WINE:0xffefe7e3,10));
+        b.setTextColor(primary?WHITE:WINE);
+        b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(primary?0x30ffffff:0x2469283c),rounded(primary?WINE:0xffefe7e3,12),null));
         b.setMinHeight(dp(48)); b.setPadding(dp(12),dp(8),dp(12),dp(8)); b.setOnClickListener(v->run.run());
         return b;
     }
     private void addButton(LinearLayout parent,String text,boolean primary,Runnable run) {
         gap(parent,8); parent.addView(button(text,primary,run),new LinearLayout.LayoutParams(-1,dp(48)));
+    }
+    private LinearLayout collapsible(LinearLayout parent,String title,boolean expanded){
+        LinearLayout content=vertical();content.setVisibility(expanded?View.VISIBLE:View.GONE);
+        Button toggle=button((expanded?"−  ":"＋  ")+title,false,()->{});
+        toggle.setOnClickListener(v->{boolean open=content.getVisibility()!=View.VISIBLE;content.setVisibility(open?View.VISIBLE:View.GONE);toggle.setText((open?"−  ":"＋  ")+title);});
+        gap(parent,8);parent.addView(toggle,new LinearLayout.LayoutParams(-1,dp(48)));parent.addView(content);return content;
     }
     private void pair(LinearLayout parent,Button first,Button second) {
         LinearLayout row=horizontal(); LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,dp(48),1); left.setMarginEnd(dp(8));
@@ -251,57 +283,114 @@ public final class MainActivity extends Activity {
     private String val(EditText e) { return e.getText().toString(); }
     private static String str(Object o) { return o==null?"":o.toString(); }
     private LinearLayout scrollBody() {
-        ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true);
+        ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true);currentScroll=scroll;
         LinearLayout body=vertical(); scroll.addView(body,new ScrollView.LayoutParams(-1,-2));
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); return body;
     }
     private void home() {
         serialCapture=false;serialButton=null;serialPlace=null;serialCellar=null;serialRack=null;serialSlot=null;
-        scanToken++; scanFields=null; scanDrinkFrom=null;scanDrinkUntil=null; sharedBox=null; extraVintageContainer=null; extraVintages.clear(); editing=false; currentBottle=null; pendingPicture=null; draftFields.clear(); draftPhoto().delete(); cameraFile().delete(); scanPhotoFile().delete(); sharePhotoFile().delete(); lastScanQuery=""; scanSource=null; base(); bottles=db.list();
-        root.addView(label("Kellerklar",28,WINE,true));
-        gap(root,8);
-        pair(root,button("+ Erfassen",true,this::newFromScope),button(selectedCellar==null?"Alle Keller":selectedCellar,false,this::cellarMenu));
-        gap(root,8);
-        LinearLayout nav=horizontal();
-        Button[] tabs={button("Übersicht",dashboard,()->{dashboard=true;history=false;home();}),
-            button("Bestand",!dashboard&&!history,()->openInventory(false)),
-            button("Getrunken",!dashboard&&history,()->openInventory(true))};
-        for(int i=0;i<tabs.length;i++){
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(44),1);
-            if(i<tabs.length-1)lp.setMarginEnd(dp(5));nav.addView(tabs[i],lp);
-        }
-        root.addView(nav);gap(root,8);
+        returnRackCellar=null;returnRackName=null;
+        scanToken++;scanFields=null;scanDrinkFrom=null;scanDrinkUntil=null;sharedBox=null;extraVintageContainer=null;extraVintages.clear();editing=false;currentBottle=null;pendingPicture=null;draftFields.clear();draftPhoto().delete();cameraFile().delete();scanPhotoFile().delete();sharePhotoFile().delete();lastScanQuery="";scanSource=null;
+        base();bottles=db.list();search=null;filterButton=null;
+        LinearLayout header=horizontal();header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        header.addView(label(dashboard?(statistics?"Statistik":"Kellerklar"):(history?"Archiv":"Weine"),26,WINE,true),new LinearLayout.LayoutParams(0,-2,1));
+        Button scope=button(selectedCellar==null?"Alle Keller":selectedCellar,false,this::cellarMenu);
+        scope.setTextSize(13);scope.setSingleLine(true);scope.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        header.addView(scope,new LinearLayout.LayoutParams(dp(146),dp(48)));root.addView(header);gap(root,10);
         if(dashboard){
-            search=null;filterButton=null;list=scrollBody();renderDashboard();
-            root.setFocusableInTouchMode(true);root.requestFocus();return;
+            list=scrollBody();
+            if(statistics)renderDashboard();else renderStart();
+        }else{
+            pair(root,button(history?"Zum Bestand":"＋ Wein erfassen",!history,()->{if(history)openInventory(false);else newFromScope();}),button(history?"Getrunken":"Archiv / Getrunken",history,()->openInventory(true)));
+            gap(root,8);
+            search=new EditText(this);search.setSingleLine(true);search.setHint("Wein, Produzent, Jahr, Ort suchen");
+            search.setText(query);search.setTextColor(INK);search.setTextSize(15);search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+            search.setBackground(rounded(WHITE,10));search.setPadding(dp(12),dp(10),dp(12),dp(10));root.addView(search,new LinearLayout.LayoutParams(-1,dp(48)));gap(root,8);
+            LinearLayout tools=horizontal();
+            filterButton=button("Filter & Sortierung",false,this::filterDialog);
+            tools.addView(filterButton,new LinearLayout.LayoutParams(0,dp(48),1));
+            Button clear=button("Zurücksetzen",false,()->{
+                Arrays.fill(filters,null);maturityFilter=0;sortOrder=0;query="";search.setText("");cancelSearch();visibleLimit=PAGE_SIZE;showResults();
+            });LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-2,dp(48));cp.setMarginStart(dp(8));tools.addView(clear,cp);root.addView(tools);gap(root,8);
+            list=scrollBody();visibleLimit=PAGE_SIZE;showResults();
+            final EditText activeSearch=search;
+            search.addTextChangedListener(new TextWatcher(){
+                public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+                public void onTextChanged(CharSequence s,int start,int before,int count){
+                    query=s.toString();cancelSearch();visibleLimit=PAGE_SIZE;
+                    pendingSearch=()->{if(!editing&&!dashboard&&search==activeSearch){pendingSearch=null;showResults();}};
+                    activeSearch.postDelayed(pendingSearch,180);
+                }
+                public void afterTextChanged(Editable e){}
+            });
+            search.setOnEditorActionListener((v,action,event)->{
+                if(action==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){
+                    cancelSearch();visibleLimit=PAGE_SIZE;showResults();
+                    ((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(search.getWindowToken(),0);return true;
+                }return false;
+            });
         }
-        int count=0;for(Bottle item:bottles)if(item.consumed==history&&inCellar(item))count++;
-        root.addView(label(count+" Flaschen "+(history?"im Archiv":"im Bestand"),14,MUTED,false));
-        pair(root,button("Weinrecherche",false,this::researchMenu),button("Datensicherung",false,this::backupMenu));
-        search=new EditText(this); search.setSingleLine(true); search.setHint("Wein, Produzent, Herkunft, Jahr suchen");
-        search.setText(query); search.setTextColor(INK); search.setTextSize(15);
-        search.setBackground(rounded(WHITE,10)); search.setPadding(dp(12),dp(10),dp(12),dp(10));
-        gap(root,10); root.addView(search,new LinearLayout.LayoutParams(-1,dp(48))); gap(root,8);
-        filterButton=button("Filter & Sortierung",false,this::filterDialog);
-        root.addView(filterButton,new LinearLayout.LayoutParams(-1,dp(48))); gap(root,8);
-        list=scrollBody(); visibleLimit=80; showResults();
-        search.addTextChangedListener(new TextWatcher(){
-            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
-            public void onTextChanged(CharSequence s,int start,int before,int count){query=s.toString();visibleLimit=80;showResults();}
-            public void afterTextChanged(Editable e){}
+        gap(root,8);mainNav();
+        root.setFocusableInTouchMode(true);root.requestFocus();
+    }
+    private void mainNav(){
+        LinearLayout nav=horizontal();
+        String[] names={"Start","Weine","Regale","Mehr"};
+        boolean[] active={dashboard&&!statistics,!dashboard,false,statistics};
+        Runnable[] actions={
+            ()->{dashboard=true;statistics=false;history=false;dashboardRack=null;home();},
+            ()->openInventory(false),this::rackMenu,this::moreMenu
+        };
+        for(int i=0;i<names.length;i++){
+            Button tab=button(names[i],active[i],actions[i]);tab.setTextSize(13);tab.setPadding(dp(4),dp(5),dp(4),dp(5));tab.setContentDescription(names[i]+(active[i]?", ausgewählt":""));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(52),1);if(i<names.length-1)lp.setMarginEnd(dp(4));nav.addView(tab,lp);
+        }root.addView(nav);
+    }
+    private void moreMenu(){
+        String[] labels={"Statistik & Auswertungen","Archiv / Getrunken","Weinrecherche","Essensbegleitung","Datensicherung / Export","KI-Scan einrichten","Keller verwalten"};
+        new AlertDialog.Builder(this).setTitle("Mehr").setItems(labels,(d,w)->{
+            switch(w){
+                case 0:dashboard=true;statistics=true;history=false;home();break;
+                case 1:openInventory(true);break;
+                case 2:researchMenu();break;
+                case 3:foodPairing();break;
+                case 4:backupMenu();break;
+                case 5:aiSettings();break;
+                case 6:manageCellars();break;
+            }
+        }).setNegativeButton("Schliessen",null).show();
+    }
+    private void quickSearch(){
+        openInventory(false);search.requestFocus();search.post(()->{
+            if(search!=null&&!editing&&!dashboard)((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).showSoftInput(search,InputMethodManager.SHOW_IMPLICIT);
         });
-        root.setFocusableInTouchMode(true); root.requestFocus();
+    }
+    private void renderStart(){
+        Button find=button("Wein suchen",false,this::quickSearch);list.addView(find,new LinearLayout.LayoutParams(-1,dp(52)));gap(list,8);
+        addButton(list,"＋ Wein erfassen",true,this::newFromScope);
+        gap(list,6);pair(list,button("Regal öffnen",false,this::rackMenu),button("Flasche entnehmen",false,()->openInventory(false)));gap(list,14);
+        DashboardStats.Summary d=DashboardStats.summarize(bottles,selectedCellar,null,Calendar.getInstance().get(Calendar.YEAR));
+        twoMetrics(list,metricCard("Flaschen",Integer.toString(d.bottles),"Im Bestand"),metricCard("Weine",Integer.toString(d.wines),"Wein & Jahrgang"));
+        if(d.bottles==0){LinearLayout empty=dashboardCard(list);empty.addView(label("Dein Keller ist noch leer",18,WINE,true));empty.addView(label("Erfasse einen Wein oder wähle einen anderen Keller.",14,MUTED,false));}
+        else priorityOverview(Calendar.getInstance().get(Calendar.YEAR),d.stock);
+        int open=0;for(Bottle b:d.stock)if(b.isPendingLabel())open++;
+        if(open>0)addButton(list,"Offene Etiketten ergänzen · "+open,false,()->{dashboard=false;history=false;query=Bottle.OPEN_LABEL_NAME;Arrays.fill(filters,null);maturityFilter=0;home();});
+        int unlocated=0;for(Bottle b:d.stock)if(b.rack.isEmpty())unlocated++;
+        if(unlocated>0)addButton(list,"Flaschen ohne Regal · "+unlocated,false,()->dashboardDrill(4,"",null,0));
+        gap(list,8);addButton(list,"Statistik & Marktwert",false,()->{dashboard=true;statistics=true;dashboardRack=null;home();});
     }
     private void newFromScope(){
         Bottle b=new Bottle();if(selectedCellar!=null)b.cellar=selectedCellar;
-        if(dashboard&&dashboardRack!=null&&!dashboardRack.isEmpty()){
+        else {String recent=uiPrefs().getString("lastIntakeCellar",null);if(recent!=null&&cellarNames().contains(recent))b.cellar=recent;}
+        if(dashboard&&statistics&&dashboardRack!=null&&!dashboardRack.isEmpty()){
             b.rack=dashboardRack;RackLayout layout=findRack(b.cellar,b.rack);
             if(layout!=null){int free=layout.firstFree(bottles);if(free<0){error("Dieses Regal ist voll. Bitte einen anderen Lagerort wählen.");return;}b.slot=layout.slot(free);}
         }
         form(b);
     }
     private void openInventory(boolean consumed){
-        if(dashboard){Arrays.fill(filters,null);filters[4]=dashboardRack;maturityFilter=0;query="";}
+        if(dashboard){Arrays.fill(filters,null);filters[4]=statistics?dashboardRack:null;maturityFilter=0;sortOrder=0;query="";}
+        if(history!=consumed)inventoryScroll=0;
         dashboard=false;history=consumed;home();
     }
     private void dashboardDrill(int field,String value,String country,int maturity){
@@ -460,7 +549,7 @@ public final class MainActivity extends Activity {
             if(w==display.size()-2){
                 Bottle b=new Bottle();b.cellar="";form(b);return;
             }
-            selectedCellar=w==0?null:names.get(w-1);dashboardRack=null;query="";Arrays.fill(filters,null);maturityFilter=0;home();
+            selectedCellar=w==0?null:names.get(w-1);uiPrefs().edit().putString("selectedCellar",selectedCellar).apply();dashboardRack=null;query="";Arrays.fill(filters,null);maturityFilter=0;home();
         }).setNegativeButton("Abbrechen",null).show();
     }
     private void manageCellars(){
@@ -481,7 +570,8 @@ public final class MainActivity extends Activity {
                 .setMessage("Löscht die Regal-Konfigurationen und "+total+" Flascheneinträge ("+active+" im Bestand, "+(total-active)+" im Archiv) samt Fotos und Notizen. Andere Keller bleiben erhalten. Bei Bedarf zuerst Datensicherung erstellen.")
                 .setNegativeButton("Abbrechen",null).setPositiveButton("Keller löschen",(a,c)->{
                     try{db.deleteCellar(cellar,total);
-                        if(Bottle.matchesValue(cellar,selectedCellar))selectedCellar=null;
+                        if(Bottle.matchesValue(cellar,selectedCellar)){selectedCellar=null;uiPrefs().edit().remove("selectedCellar").apply();}
+                        if(Bottle.matchesValue(cellar,uiPrefs().getString("lastIntakeCellar",null)))uiPrefs().edit().remove("lastIntakeCellar").apply();
                         dashboardRack=null;query="";Arrays.fill(filters,null);maturityFilter=0;home();
                     }catch(Exception e){error(e.getMessage());}
                 }).show();
@@ -593,6 +683,7 @@ public final class MainActivity extends Activity {
             }
             panel.addView(wallScroll,2,new LinearLayout.LayoutParams(-1,-2));
         }
+        ArrayList<ImageView> thumbnailViews=new ArrayList<>();ArrayList<Long> thumbnailIds=new ArrayList<>();
         if(compact){
             grid.setBackground(rounded(0xff45352c,6));
             int available=(int)(getResources().getDisplayMetrics().widthPixels/getResources().getDisplayMetrics().density)-55;
@@ -611,7 +702,7 @@ public final class MainActivity extends Activity {
                     TextView cell=label(b==null?"·":"●",14,b==null?0xff846b51:0xffe5efc8,true);
                     cell.setGravity(android.view.Gravity.CENTER);GradientDrawable tile=rounded(b==null?(layout.reserved(i)?0xffc8b7d9:0xffd9c5a5):0xff375a41,2);tile.setStroke(dp(1),0xff45352c);cell.setBackground(tile);
                     LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(width),dp(31));if(col>0&&col%4==0)lp.setMarginStart(dp(2));line.addView(cell,lp);
-                    cell.setContentDescription(layout.slot(i)+(b==null?", frei":", "+b.name));cell.setFocusable(true);cell.setOnClickListener(v->{dialog.dismiss();if(b==null)intakeAt(layout,i);else form(b);});
+                    cell.setContentDescription(layout.slot(i)+(b==null?", frei":", "+b.name));cell.setFocusable(true);cell.setOnClickListener(v->{dialog.dismiss();if(b==null)intakeAt(layout,i);else openRackBottle(layout,b);});
                     if(b!=null)cell.setOnLongClickListener(v->{dialog.dismiss();confirmDelete(java.util.Collections.singletonList(b));return true;});
                 }
             }
@@ -626,9 +717,8 @@ public final class MainActivity extends Activity {
                 TextView addr=label(layout.slot(i),12,WHITE,true);addr.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);cell.addView(addr);
                 ImageView photo=new ImageView(this);photo.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 if(b!=null){
-                    byte[] data=db.photo(b.id);
-                    if(data!=null){BitmapFactory.Options o=new BitmapFactory.Options();o.inSampleSize=8;photo.setImageBitmap(BitmapFactory.decodeByteArray(data,0,data.length,o));}
-                    else photo.setImageDrawable(rounded(0xffd9c8ae,6));
+                    photo.setImageDrawable(rounded(0xffd9c8ae,6));
+                    thumbnailViews.add(photo);thumbnailIds.add(b.id);
                     cell.addView(photo,new LinearLayout.LayoutParams(-1,dp(57)));
                     TextView name=label(b.name+(b.vintage==null?"":" "+b.vintage),11,WHITE,true);name.setMaxLines(2);cell.addView(name);
                 }else{
@@ -638,12 +728,27 @@ public final class MainActivity extends Activity {
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(90),dp(118));lp.setMargins(dp(2),dp(2),dp(2),dp(2));line.addView(cell,lp);
                 cell.setContentDescription(layout.slot(i)+(b==null?", frei":", "+b.name));
                 cell.setFocusable(true);cell.setClickable(true);
-                cell.setOnClickListener(v->{dialog.dismiss();if(b==null)intakeAt(layout,i);else form(b);});
+                cell.setOnClickListener(v->{dialog.dismiss();if(b==null)intakeAt(layout,i);else openRackBottle(layout,b);});
                 if(b!=null)cell.setOnLongClickListener(v->{dialog.dismiss();confirmDelete(java.util.Collections.singletonList(b));return true;});
             }
         }
         dialog.show();
         dialog.getWindow().setLayout(-1,Math.min(getResources().getDisplayMetrics().heightPixels-dp(90),dp(740)));
+        if(!thumbnailIds.isEmpty()){
+            java.util.concurrent.atomic.AtomicBoolean cancelled=new java.util.concurrent.atomic.AtomicBoolean();
+            dialog.setOnDismissListener(d->cancelled.set(true));
+            new Thread(()->{
+                try(CellarDb storage=new CellarDb(getApplicationContext())){
+                    for(int i=0;i<thumbnailIds.size()&&!cancelled.get();i++){
+                        byte[] data=storage.photo(thumbnailIds.get(i));if(data==null)continue;
+                        BitmapFactory.Options o=new BitmapFactory.Options();o.inSampleSize=8;
+                        Bitmap bmp=BitmapFactory.decodeByteArray(data,0,data.length,o);if(bmp==null)continue;
+                        ImageView target=thumbnailViews.get(i);
+                        runOnUiThread(()->{if(!cancelled.get()&&!isDestroyed()&&dialog.isShowing())target.setImageBitmap(bmp);else bmp.recycle();});
+                    }
+                }catch(Exception ignored){/* placeholder stays visible */}
+            },"rack-thumbnails").start();
+        }
     }
     private interface SlotChoice {void choose(int index);}
     private void chooseSlot(RackLayout layout,String initial,SlotChoice action){
@@ -668,7 +773,16 @@ public final class MainActivity extends Activity {
         chooseSlot(layout,val(serialSlot),pos->serialSlot.setText(layout.slot(pos)));
     }
     private void intakeAt(RackLayout rack,int i){
-        Bottle b=new Bottle();b.cellar=rack.cellar;b.rack=rack.rack;b.slot=rack.slot(i);b.sharedSlot=false;form(b);
+        Bottle b=new Bottle();b.cellar=rack.cellar;b.rack=rack.rack;b.slot=rack.slot(i);b.sharedSlot=false;openRackBottle(rack,b);
+    }
+    private void openRackBottle(RackLayout rack,Bottle b){
+        returnRackCellar=rack.cellar;returnRackName=rack.rack;form(b);
+    }
+    private void finishForm(){
+        String cellar=returnRackCellar,rack=returnRackName;
+        home();
+        if(cellar!=null&&rack!=null){RackLayout layout=findRack(cellar,rack);if(layout!=null)rackView(layout);}
+        else if(!dashboard&&currentScroll!=null){ScrollView sc=currentScroll;int y=inventoryScroll;sc.post(()->sc.scrollTo(0,y));}
     }
     private void foodPairing(){
         LinearLayout body=vertical();body.setPadding(dp(20),dp(10),dp(20),dp(10));
@@ -830,20 +944,16 @@ public final class MainActivity extends Activity {
         Spinner sorting=spinner(body,"Sortieren nach",Arrays.asList("Weinname A–Z","Trinkpriorität (Ende zuerst)","Jahrgang (älteste zuerst)","Land / Region","Produzent A–Z","Keller / Regal / Platz"),sortOrder);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Filter & Sortierung").setView(scroll)
             .setNegativeButton("Abbrechen",null).setNeutralButton("Zurücksetzen",(d,w)->{
-                Arrays.fill(filters,null);maturityFilter=0;sortOrder=0;visibleLimit=80;showResults();
+                Arrays.fill(filters,null);maturityFilter=0;sortOrder=0;visibleLimit=PAGE_SIZE;showResults();
             }).setPositiveButton("Anwenden",(d,w)->{
                 for(int i=0;i<filters.length;i++)filters[i]=values.get(i).get(selectors.get(i).getSelectedItemPosition());
                 if(maturity!=null)maturityFilter=maturity.getSelectedItemPosition();
-                sortOrder=sorting.getSelectedItemPosition();visibleLimit=80;showResults();
+                sortOrder=sorting.getSelectedItemPosition();visibleLimit=PAGE_SIZE;showResults();
             }).create();
         dialog.show();
     }
     private void showResults() {
         list.removeAllViews();
-        if(!history){
-            pair(list,button("Regalansicht",true,this::rackMenu),button("Essensbegleitung",false,this::foodPairing));
-            gap(list,8);
-        }
         int now=Calendar.getInstance().get(Calendar.YEAR);
         List<Bottle> matches=new ArrayList<>();
         for(Bottle b:bottles) {
@@ -867,33 +977,26 @@ public final class MainActivity extends Activity {
         LinkedHashMap<List<Object>,List<Bottle>> grouped=new LinkedHashMap<>();
         for(Bottle b:matches)grouped.computeIfAbsent(b.groupKey(),k->new ArrayList<>()).add(b);
         List<List<Bottle>> cards=new ArrayList<>(grouped.values());
-        if(found>0)addButton(list,"Mehrere Weine bearbeiten",false,()->selectBulk(cards));
-        if(!history&&query.trim().isEmpty()&&activeFilters()==0&&found>0)priorityOverview(now,matches);
-        else if(!history&&maturityFilter!=0){
-            addButton(list,"Trinkpriorität zurücksetzen",false,()->{maturityFilter=0;visibleLimit=80;showResults();});gap(list,8);
-        }
-        list.addView(label(found+" "+(found==1?"Flasche":"Flaschen"),14,MUTED,true));gap(list,8);
+        LinearLayout resultsHeader=horizontal();resultsHeader.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        resultsHeader.addView(label(found+" "+(found==1?"Flasche":"Flaschen"),14,MUTED,true),new LinearLayout.LayoutParams(0,-2,1));
+        if(found>0)resultsHeader.addView(button("Mehrfachauswahl",false,()->selectBulk(cards)),new LinearLayout.LayoutParams(-2,dp(44)));
+        list.addView(resultsHeader);gap(list,8);
         for(int i=0;i<Math.min(cards.size(),visibleLimit);i++) {
             List<Bottle> group=cards.get(i);Bottle b=group.get(0);LinearLayout card=vertical();card.setPadding(dp(14),dp(12),dp(14),dp(12));card.setBackground(rounded(WHITE,12));
             card.addView(label((group.size()>1?group.size()+" × ":"")+b.name+(b.vintage==null?"":" · "+b.vintage),19,INK,true));
             if(!b.producer.isEmpty())card.addView(label(b.producer,14,MUTED,false));
             String origin=b.country+(b.country.isEmpty()||b.region.isEmpty()?"":" · ")+b.region;
             if(!origin.isEmpty())card.addView(label(origin,14,MUTED,false));
-            if(!b.wineType.isEmpty()||!b.grapes.isEmpty())card.addView(label(b.wineType+(b.wineType.isEmpty()||b.grapes.isEmpty()?"":" · ")+b.grapes,13,MUTED,false));
-            String loc=b.cellar+" · "+(b.rack.isEmpty()?"Noch kein Lagerplatz":b.rack+" / "+b.slot+(b.sharedSlot?" · Grossfach":""));
-            card.addView(label(loc,14,MUTED,false));gap(card,5);
-            card.addView(label(b.priorityLabel(now)+(b.drinkFrom==null?"":" · "+b.drinkFrom+"–"+b.drinkUntil),14,priorityColor(b,now),true));
-            if(b.bottleMl!=null)card.addView(label(b.bottleMl+" ml",13,MUTED,false));
-            if(b.priceCents!=null)card.addView(label("Kaufpreis CHF "+Bottle.price(b.priceCents),13,MUTED,false));
-            if(b.marketLowCents!=null)card.addView(label("Tiefstes gefundenes Angebot: CHF "+Bottle.price(b.marketLowCents)+" / Fl.",13,MUTED,false));
-            if(b.marketValueCents!=null)card.addView(label("Geschätzter Marktwert CHF "+Bottle.price(b.marketValueCents)+" / Fl.",14,WINE,true));
-            if(b.marketLowCents!=null||b.marketValueCents!=null)card.addView(label(b.marketSource+" · "+b.marketAsOf,12,MUTED,false));
-            String critics=CriticReviews.display(b.criticReviews,false);if(!critics.isEmpty())card.addView(label(critics,13,WINE,true));
-            addButton(card,group.size()==1?"Flasche löschen":group.size()+" Flaschen löschen",false,()->confirmDelete(group));
+            String loc=(selectedCellar==null?b.cellar+" · ":"")+(b.rack.isEmpty()?"Ohne Lagerplatz":b.rack+(b.slot.isEmpty()?"":" / "+b.slot)+(b.sharedSlot?" · Grossfach":""));
+            card.addView(label(loc,14,MUTED,false));gap(card,4);
+            if(!history)card.addView(label(b.priorityLabel(now)+(b.drinkFrom==null||b.drinkUntil==null?"":" · "+b.drinkFrom+"–"+b.drinkUntil),13,priorityColor(b,now),true));
+            if(b.wineType!=null&&!b.wineType.isEmpty())card.addView(label(b.wineType+(b.bottleMl==null?"":" · "+b.bottleMl+" ml"),12,MUTED,false));
+            gap(card,7);
+            pair(card,button(history?"Bearbeiten":"Entnehmen",false,()->{if(history)form(b);else confirmConsume(b);}),button("Aktionen",false,()->cardActions(group)));
             card.setFocusable(true);card.setContentDescription(b.name+", Details bearbeiten");card.setOnClickListener(v->{if(group.size()==1)form(b);else groupDialog(group);});
             list.addView(card,new LinearLayout.LayoutParams(-1,-2));gap(list,8);
         }
-        if(cards.size()>visibleLimit)addButton(list,"Weitere "+Math.min(80,cards.size()-visibleLimit)+" Einträge anzeigen",false,()->{visibleLimit+=80;showResults();});
+        if(cards.size()>visibleLimit)addButton(list,"Weitere "+Math.min(PAGE_SIZE,cards.size()-visibleLimit)+" Einträge anzeigen",false,()->{visibleLimit+=PAGE_SIZE;showResults();});
         if(found==0){gap(list,24);list.addView(label(query.trim().isEmpty()&&activeFilters()==0?(history?"Noch keine getrunkenen Flaschen.":"Dein Keller ist noch leer. Erfasse die erste Flasche."):"Keine passenden Flaschen.",16,MUTED,false));}
     }
     private String bulkLabel(List<Bottle> group){
@@ -1040,6 +1143,32 @@ public final class MainActivity extends Activity {
         box.addView(label("Trinkfenster sind Empfehlungen, keine Verfallsdaten. Bald = Ende dieses oder nächsten Kalenderjahrs.",12,MUTED,false));
         list.addView(box,new LinearLayout.LayoutParams(-1,-2));gap(list,12);
     }
+    private void confirmConsume(Bottle b){
+        new AlertDialog.Builder(this).setTitle("Flasche entnehmen?")
+            .setMessage(b.name+(b.vintage==null?"":" · "+b.vintage)+"\nDie Flasche wird ins Archiv verschoben, ihr Platz wird frei.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Entnehmen",(d,w)->{
+                try{db.consume(b.id);home();Toast.makeText(this,"Entnommen · im Archiv",Toast.LENGTH_SHORT).show();}
+                catch(Exception e){error(e.getMessage());}
+            }).show();
+    }
+    private void cardActions(List<Bottle> group){
+        Bottle b=group.get(0);
+        ArrayList<String> names=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();
+        names.add("Bearbeiten");actions.add(()->form(b));
+        if(!b.consumed){
+            names.add("Eine Flasche entnehmen");actions.add(()->confirmConsume(b));
+            if(b.sharedSlot){
+                names.add("Weitere Flaschen einlagern");actions.add(()->form(b.additionalVintage(b.vintage)));
+            }else{
+                names.add("Wein erneut erfassen");actions.add(()->{
+                    Bottle copy=b.additionalVintage(b.vintage);copy.rack="";copy.slot="";copy.sharedSlot=false;form(copy);
+                });
+            }
+        }
+        if(group.size()>1){names.add("Details für alle "+group.size()+" Flaschen");actions.add(()->groupDialog(group));}
+        names.add(group.size()==1?"Flasche löschen":"Alle "+group.size()+" Flaschen löschen");actions.add(()->confirmDelete(group));
+        new AlertDialog.Builder(this).setTitle(b.name).setItems(names.toArray(new String[0]),(d,w)->actions.get(w).run()).setNegativeButton("Schliessen",null).show();
+    }
     private void confirmDelete(List<Bottle> group){
         if(group.isEmpty())return;
         String title=group.size()==1?"Flasche endgültig löschen?":group.size()+" Flaschen endgültig löschen?";
@@ -1147,59 +1276,75 @@ public final class MainActivity extends Activity {
     }
     private void form(Bottle bottle){form(bottle,false);}
     private void form(Bottle bottle,boolean restoreDraft) {
+        if(!editing&&!dashboard&&currentScroll!=null)inventoryScroll=currentScroll.getScrollY();
         if(bottle.id!=0)serialCapture=false;
         serialButton=null;serialPlace=null;serialCellar=null;serialRack=null;serialSlot=null;
         scanToken++; scanFields=null;scanDrinkFrom=null;scanDrinkUntil=null; sharedBox=null; extraVintageContainer=null; addVintageButton=null; extraVintages.clear(); editing=true; currentBottle=bottle; pendingPicture=null; draftFields.clear();
         if(!restoreDraft){draftPhoto().delete();cameraFile().delete();scanPhotoFile().delete();sharePhotoFile().delete();lastScanQuery="";}
-        base(); root.addView(label(bottle.id==0?"Flasche erfassen":"Flasche bearbeiten",25,WINE,true));
+        base();LinearLayout heading=horizontal();heading.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        heading.addView(label(bottle.id==0?"Wein erfassen":"Wein bearbeiten",24,WINE,true),new LinearLayout.LayoutParams(0,-2,1));
+        heading.addView(button("Abbrechen",false,this::confirmBack),new LinearLayout.LayoutParams(-2,dp(48)));
+        root.addView(heading);gap(root,8);
         LinearLayout body=scrollBody();
         int text=InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
         int number=InputType.TYPE_CLASS_NUMBER;
-        if(bottle.id==0){
-            serialButton=button("Serienmodus: Etikett fotografieren",true,()->{});
-            body.addView(serialButton,new LinearLayout.LayoutParams(-1,dp(54)));
-            serialPlace=label("Wähle im Regal einen freien Einzelplatz. Nur Foto und Platz speichern; Daten später ergänzen.",13,MUTED,false);
-            body.addView(serialPlace);addButton(body,"Flaschenplatz ändern / eingeben",false,this::changeSerialSlot);gap(body,6);
-        }
-        pair(body,button("Etikett fotografieren",true,()->{serialCapture=false;takePhoto();}),button("Foto auswählen",false,()->{serialCapture=false;pickPhoto();}));
-        photoStatus=label("",14,MUTED,false);body.addView(photoStatus);
+        LinearLayout photoCard=vertical();photoCard.setPadding(dp(12),dp(10),dp(12),dp(10));photoCard.setBackground(rounded(WHITE,12));body.addView(photoCard);
+        photoCard.addView(label("Etikett (optional)",16,WINE,true));gap(photoCard,6);
+        pair(photoCard,button("Fotografieren",true,()->{serialCapture=false;takePhoto();}),button("Foto wählen",false,()->{serialCapture=false;pickPhoto();}));
+        photoStatus=label("",13,MUTED,false);photoCard.addView(photoStatus);
         photoPreview=new ImageView(this);photoPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        photoPreview.setContentDescription("Etikettenfoto");body.addView(photoPreview,new LinearLayout.LayoutParams(-1,dp(180)));
-        pair(body,button("KI-Etikett analysieren",true,this::startAiScan),button("KI-Einstellungen",false,this::aiSettings));
-        pair(body,button("Offline-Scan",false,()->{
-            byte[] picture=labelPhoto();
-            if(picture==null){error("Zuerst Etikett fotografieren oder Foto auswählen.");return;}scanPhoto(picture);
-        }),button("ChatGPT-Fotoanalyse",true,this::shareLabelPhoto));
-        addButton(body,"ChatGPT-Ergebnis einfügen",false,this::importChatGptLabel);
-        addButton(body,"Weindatenbank abgleichen",false,()->catalogDialog(scanFields,"",val(scanFields[2])));
-        body.addView(label("KI: Gemma lokal oder ausdrücklich gewählte kostenlose Cloud. OCR und ChatGPT-Import bleiben als Alternativen.",13,MUTED,false));
+        photoPreview.setContentDescription("Etikettenfoto");photoCard.addView(photoPreview,new LinearLayout.LayoutParams(-1,dp(126)));
+        addButton(photoCard,"Etikett auslesen",false,()->{
+            byte[] picture=labelPhoto();if(picture==null){error("Zuerst ein Etikettenfoto hinzufügen.");return;}
+            if(aiReady())startAiScan();else scanPhoto(picture);
+        });
+        LinearLayout scanOptions=collapsible(photoCard,"Weitere Scan-Optionen",false);
+        if(bottle.id==0){
+            LinearLayout serialPanel=(serialCapture||returnRackName!=null)?photoCard:scanOptions;
+            serialButton=button("Serienmodus: Etikett fotografieren",true,()->{});
+            gap(serialPanel,6);serialPanel.addView(serialButton,new LinearLayout.LayoutParams(-1,dp(54)));
+            serialPlace=label("Für die Serienerfassung einen freien Einzelplatz wählen.",13,MUTED,false);
+            serialPanel.addView(serialPlace);
+            addButton(serialPanel,"Flaschenplatz ändern / eingeben",false,this::changeSerialSlot);gap(serialPanel,6);
+        }
+        pair(scanOptions,button("KI-Analyse",false,this::startAiScan),button("KI-Einstellungen",false,this::aiSettings));
+        gap(scanOptions,6);
+        pair(scanOptions,button("Offline-Scan",false,()->{
+            byte[] picture=labelPhoto();if(picture==null){error("Zuerst Etikett fotografieren oder Foto auswählen.");return;}scanPhoto(picture);
+        }),button("ChatGPT-Fotoanalyse",false,this::shareLabelPhoto));
+        addButton(scanOptions,"ChatGPT-Ergebnis einfügen",false,this::importChatGptLabel);
+        addButton(scanOptions,"Weindatenbank abgleichen",false,()->catalogDialog(scanFields,"",val(scanFields[2])));
         refreshPhoto();
-        Button reuse=bottle.id==0?button("Wein-Stammdaten aus Bestand übernehmen",false,()->{}):null;
-        if(reuse!=null){gap(body,8);body.addView(reuse,new LinearLayout.LayoutParams(-1,dp(48)));}
+        gap(body,12);body.addView(label("Wein",20,WINE,true));
+        Button reuse=bottle.id==0?button("Bereits bekannten Wein übernehmen",false,()->{}):null;
+        if(reuse!=null){gap(body,6);body.addView(reuse,new LinearLayout.LayoutParams(-1,dp(48)));}
         List<Bottle> stems=db.list();
         ArrayList<String> cellarChoices=new ArrayList<>(StemSuggestions.of(stems,b->b.cellar));
         ArrayList<String> rackChoices=new ArrayList<>(StemSuggestions.of(stems,b->b.rack));
         for(RackLayout layout:db.racks()){cellarChoices.add(layout.cellar);rackChoices.add(layout.rack);}
         EditText name=suggestField(body,"Weinname *",bottle.name,text,StemSuggestions.of(stems,b->b.name)),
             producer=suggestField(body,"Produzent",bottle.producer,text,StemSuggestions.of(stems,b->b.producer)),
-            vintage=suggestField(body,"Jahrgang (leer bei NV)",str(bottle.vintage),number,StemSuggestions.of(stems,b->str(b.vintage))),
-            size=suggestField(body,"Flaschengrösse (ml, z. B. 750)",bottle.id==0&&bottle.bottleMl==null?"750":str(bottle.bottleMl),number,StemSuggestions.of(stems,b->str(b.bottleMl)));
-        AutoCompleteTextView country=suggestField(body,"Land",bottle.country,text,StemSuggestions.of(stems,b->b.country)),
-            region=suggestField(body,"Region",bottle.region,text,StemSuggestions.regions(stems,bottle.country));
-        EditText grapes=grapeField(body,bottle.grapes,text,StemSuggestions.grapes(stems)),
-            wineType=wineTypeField(body,bottle.wineType,true),
-            cellar=suggestField(body,"Keller (Name, z. B. Privatkeller)",bottle.cellar,text,StemSuggestions.unique(cellarChoices)),
+            vintage=suggestField(body,"Jahrgang (leer bei NV)",str(bottle.vintage),number,StemSuggestions.of(stems,b->str(b.vintage)));
+        EditText wineType=wineTypeField(body,bottle.wineType,true);
+        gap(body,14);body.addView(label("Lagerort",20,WINE,true));
+        EditText cellar=suggestField(body,"Keller",bottle.cellar,text,StemSuggestions.unique(cellarChoices)),
             rack=suggestField(body,"Regal / Lagerbereich",bottle.rack,text,StemSuggestions.unique(rackChoices)),
-            slot=field(body,"Platz / Fach (z. B. A-01)",bottle.slot,text);
+            slot=field(body,"Platz / Fach",bottle.slot,text);
+        LinearLayout originHolder=vertical();
+        LinearLayout origin=collapsible(originHolder,"Herkunft, Rebsorten & Flaschengrösse",false);
+        AutoCompleteTextView country=suggestField(origin,"Land",bottle.country,text,StemSuggestions.of(stems,b->b.country)),
+            region=suggestField(origin,"Region",bottle.region,text,StemSuggestions.regions(stems,bottle.country));
+        EditText grapes=grapeField(origin,bottle.grapes,text,StemSuggestions.grapes(stems));
+        EditText size=suggestField(origin,"Flaschengrösse (ml)",bottle.id==0&&bottle.bottleMl==null?"750":str(bottle.bottleMl),number,StemSuggestions.of(stems,b->str(b.bottleMl)));
         country.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence t,int start,int count,int after){}
             public void onTextChanged(CharSequence t,int start,int before,int count){setSuggestions(region,StemSuggestions.regions(stems,t.toString()));}
             public void afterTextChanged(Editable t){}
         });
         scanFields=new EditText[]{name,producer,vintage,country,region,grapes,wineType,size};
-        scanSource=field(body,"Weindatenquelle (optional)",bottle.wineSource,text);
+        scanSource=field(origin,"Weindatenquelle (optional)",bottle.wineSource,text);
+        serialCellar=cellar;serialRack=rack;serialSlot=slot;
         if(serialButton!=null){
-            serialCellar=cellar;serialRack=rack;serialSlot=slot;
             TextWatcher locationWatcher=new TextWatcher(){
                 public void beforeTextChanged(CharSequence t,int start,int count,int after){}
                 public void onTextChanged(CharSequence t,int start,int before,int count){updateSerialControl();}
@@ -1209,10 +1354,18 @@ public final class MainActivity extends Activity {
             serialButton.setOnClickListener(v->serialAction());updateSerialControl();
         }
         if(reuse!=null)reuse.setOnClickListener(v->chooseWine(name,producer,country,region,grapes,wineType));
-        addButton(body,"Bestehenden Keller auswählen",false,()->{
+        gap(body,6);pair(body,button("Keller wählen",false,()->{
             ArrayList<String> choices=new ArrayList<>(cellarNames());
             new AlertDialog.Builder(this).setTitle("Keller auswählen").setItems(choices.toArray(new String[0]),(d,w)->cellar.setText(choices.get(w))).setNegativeButton("Abbrechen",null).show();
-        });
+        }),button("Platz wählen",false,()->{
+            ArrayList<RackLayout> racks=new ArrayList<>();ArrayList<String> names=new ArrayList<>();
+            for(RackLayout r:db.racks())if(Bottle.matchesValue(r.cellar,val(cellar))){racks.add(r);names.add(r.rack);}
+            if(racks.isEmpty()){error("In diesem Keller ist kein Einzelplatzregal eingerichtet. Regal und Fach können direkt eingegeben werden.");return;}
+            new AlertDialog.Builder(this).setTitle("Regal wählen").setItems(names.toArray(new String[0]),(d,w)->{
+                RackLayout chosen=racks.get(w);int free=chosen.firstFree(db.list());
+                chooseSlot(chosen,free<0?"":chosen.slot(free),pos->{rack.setText(chosen.rack);slot.setText(chosen.slot(pos));if(sharedBox!=null)sharedBox.setChecked(false);});
+            }).setNegativeButton("Abbrechen",null).show();
+        }));
         gap(body,8);
         sharedBox=new CheckBox(this);sharedBox.setText("Grossfach – mehrere Flaschen am gleichen Platz");sharedBox.setTextColor(INK);sharedBox.setChecked(bottle.sharedSlot);
         body.addView(sharedBox);TextView storageHint=label("",13,MUTED,false);body.addView(storageHint);
@@ -1221,19 +1374,21 @@ public final class MainActivity extends Activity {
             gap(body,8);extraVintageContainer=vertical();body.addView(extraVintageContainer);
             addVintageButton=button("+ Weiteren Jahrgang erfassen",false,()->addVintageRow("","1"));
             body.addView(addVintageButton,new LinearLayout.LayoutParams(-1,dp(48)));
-            body.addView(label("Weitere Jahrgänge: Jahr und Anzahl. Weinname, Produzent, Herkunft und Grossfach bleiben gleich; Foto, Preise, Trinkfenster und Notizen gelten nur für den ersten Jahrgang.",13,MUTED,false));
+            TextView vintageHint=label("Weitere Jahrgänge übernehmen Wein und Grossfach, aber keine Preise, Fotos oder Notizen.",13,MUTED,false);
+            body.addView(vintageHint);vintageHint.setVisibility(bottle.sharedSlot?View.VISIBLE:View.GONE);
+            sharedBox.setTag(vintageHint);
         }
         Runnable updateLocation=()->{
             boolean shared=sharedBox.isChecked();
             storageHint.setText(shared?"Alle Flaschen teilen sich dieses Fach, auch unterschiedliche Weine und Jahrgänge.":"Bei mehreren Flaschen werden Einzelplätze fortlaufend nummeriert.");
-            if(addVintageButton!=null)addVintageButton.setEnabled(shared&&extraVintages.size()<20);
+            if(addVintageButton!=null){addVintageButton.setEnabled(shared&&extraVintages.size()<20);addVintageButton.setVisibility(shared?View.VISIBLE:View.GONE);}
+            if(sharedBox.getTag() instanceof View)((View)sharedBox.getTag()).setVisibility(shared?View.VISIBLE:View.GONE);
         };
         sharedBox.setOnCheckedChangeListener((button,checked)->updateLocation.run());
         updateLocation.run();
-        gap(body,12);
-        LinearLayout details=vertical();LinearLayout outer=body;
-        addButton(body,"Weitere Angaben / Trinkreife / Kaufpreis",false,()->details.setVisibility(details.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
-        body.addView(details);details.setVisibility(bottle.id==0?View.GONE:View.VISIBLE);
+        body.addView(originHolder);gap(body,12);
+        LinearLayout outer=body;
+        LinearLayout details=collapsible(body,"Trinkreife, Kaufpreis & Notizen",false);
         body=details;
         body.addView(label("Trinkreife",20,INK,true));
         EditText from=field(body,"Trinkfenster von",str(bottle.drinkFrom),number),
@@ -1271,9 +1426,7 @@ public final class MainActivity extends Activity {
         addButton(body,"Kritikerbewertungen verwalten",false,()->manageCritics(criticState));
         addButton(body,"Kritiker-Trinkfenster übernehmen",false,()->chooseCriticWindow(criticState,from,until,peakFrom,peakUntil));
 
-        body=outer;LinearLayout pricing=vertical();
-        addButton(body,"Marktwert & Preissuche",false,()->pricing.setVisibility(pricing.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
-        body.addView(pricing);pricing.setVisibility(bottle.marketLowCents!=null||bottle.marketValueCents!=null?View.VISIBLE:View.GONE);
+        body=outer;LinearLayout pricing=collapsible(body,"Marktwert & Preissuche",false);
         EditText marketLow=field(pricing,"Günstigstes gefundenes Angebot (CHF / Fl.)",Bottle.price(bottle.marketLowCents),number|InputType.TYPE_NUMBER_FLAG_DECIMAL);
         EditText marketValue=field(pricing,"Geschätzter Marktwert (CHF / Fl.)",Bottle.price(bottle.marketValueCents),number|InputType.TYPE_NUMBER_FLAG_DECIMAL);
         EditText marketSource=field(pricing,"Quelle / Händler / URL",bottle.marketSource,text);
@@ -1300,10 +1453,7 @@ public final class MainActivity extends Activity {
                 RackLayout configured=findRack(b.cellar,b.rack);
                 if(configured!=null){
                     if(b.sharedSlot)throw new IllegalArgumentException("Dieses Regal ist als Einzelplatzregal eingerichtet.");
-                    int start=configured.index(b.slot);
-                    if(start<0)throw new IllegalArgumentException("Dieser Platz liegt ausserhalb des konfigurierten Moduls.");
-                    if(start+count>configured.rows*configured.cols)
-                        throw new IllegalArgumentException("Für mehrere Flaschen fortlaufende freie Einzelplätze verwenden.");
+                    configured.batchIndices(b.slot,count);
                 }
                 ArrayList<Bottle> batches=new ArrayList<>();ArrayList<Integer> quantities=new ArrayList<>();
                 batches.add(b);quantities.add(count);
@@ -1316,13 +1466,15 @@ public final class MainActivity extends Activity {
                     batches.add(b.additionalVintage(year));quantities.add(n);
                 }
                 b.id=db.saveBatches(batches,quantities,pendingPicture);
+                if(bottle.id==0)uiPrefs().edit().putString("lastIntakeCellar",b.cellar).apply();
                 Toast.makeText(this,total==1?"Flasche gespeichert":total+" Flaschen gespeichert",Toast.LENGTH_SHORT).show();
                 ((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);
                 if(next){
                     Bottle fresh=new Bottle();fresh.cellar=b.cellar;
                     if(configured!=null){
                         List<Bottle> stock=db.list();RackLayout target=configured;
-                        int free=target.moduleOrder()?target.serialNext(stock,target.index(b.slot)+count-1):target.firstFree(stock);
+                        int[] savedPositions=target.batchIndices(b.slot,count);
+                        int free=target.serialNext(stock,savedPositions[savedPositions.length-1]);
                         if(free<0&&target.rack.matches(".* [A-F]")){
                             String stem=target.rack.substring(0,target.rack.length()-1);
                             for(char letter=(char)(target.rack.charAt(target.rack.length()-1)+1);letter<='F';letter++){
@@ -1331,28 +1483,28 @@ public final class MainActivity extends Activity {
                                 int nextFree=adjacent.firstFree(stock);if(nextFree>=0){target=adjacent;free=nextFree;break;}
                             }
                         }
-                        if(free<0){home();Toast.makeText(this,"Keine weiteren freien Plätze in dieser Reihenfolge",Toast.LENGTH_LONG).show();return;}
+                        if(free<0){finishForm();Toast.makeText(this,"Keine weiteren freien Plätze in dieser Reihenfolge",Toast.LENGTH_LONG).show();return;}
                         fresh.rack=target.rack;fresh.slot=target.slot(free);
                     }else try {if(!b.rack.isEmpty()&&!b.slot.isEmpty()){
                         fresh.slot=b.storageSlot(count);fresh.rack=b.rack;fresh.sharedSlot=b.sharedSlot;
                     }}catch(IllegalArgumentException ignored){}
                     form(fresh);
-                }else{history=b.consumed;dashboard=!history;query="";if(selectedCellar!=null)selectedCellar=b.cellar;if(dashboardRack!=null&&!Bottle.matchesValue(b.rack,dashboardRack))dashboardRack=null;Arrays.fill(filters,null);maturityFilter=0;home();}
+                }else{finishForm();}
             } catch(SQLiteConstraintException e){error("Ein Einzelplatz ist belegt oder das Fach wird bereits mit einem anderen Platztyp genutzt. Keine Flasche wurde gespeichert.");}
               catch(Exception e){error(e.getMessage());}
         };
         if(bottle.id!=0) {
             if(!bottle.consumed) addButton(body,"Als getrunken markieren",false,()->new AlertDialog.Builder(this).setTitle("Flasche getrunken?")
                 .setMessage("Die gespeicherten Angaben bleiben im Archiv. Die übrigen Flaschen im Grossfach bleiben erhalten. Noch ungespeicherte Änderungen werden verworfen.")
-                .setNegativeButton("Abbrechen",null).setPositiveButton("Getrunken",(d,w)->{db.consume(bottle.id);home();}).show());
+                .setNegativeButton("Abbrechen",null).setPositiveButton("Getrunken",(d,w)->{db.consume(bottle.id);finishForm();}).show());
             addButton(body,"Flasche löschen",false,()->new AlertDialog.Builder(this).setTitle("Flasche endgültig löschen?")
                 .setMessage("Auch das Foto und die Notizen werden entfernt.").setNegativeButton("Abbrechen",null)
-                .setPositiveButton("Löschen",(d,w)->{db.delete(bottle.id);home();}).show());
+                .setPositiveButton("Löschen",(d,w)->{db.delete(bottle.id);finishForm();}).show());
         }
         gap(root,8);
-        if(bottle.id==0)pair(root,button("Speichern & weiter",true,()->save.run(false)),button("Speichern + neue Flasche",false,()->save.run(true)));
-        else addButton(root,"Speichern & weiter",true,()->save.run(false));
-        addButton(root,"Zurück zur Übersicht",false,this::confirmBack);
+        if(bottle.id==0)pair(root,button("Speichern",false,()->save.run(false)),button("Speichern + nächste",true,()->save.run(true)));
+        else addButton(root,"Änderungen speichern",true,()->save.run(false));
+        initialDraft=new ArrayList<>();for(EditText e:draftFields)initialDraft.add(val(e));initialShared=sharedBox.isChecked();
         root.setFocusableInTouchMode(true);root.requestFocus();
     }
     private void editCritic(EditText state){
@@ -1425,10 +1577,11 @@ public final class MainActivity extends Activity {
     }
     private void refreshPhoto(){
         byte[] data=pendingPicture!=null?pendingPicture:(currentBottle!=null&&currentBottle.id!=0?db.photo(currentBottle.id):null);
-        Bitmap bitmap=data==null?null:BitmapFactory.decodeByteArray(data,0,data.length);
+        BitmapFactory.Options previewOptions=new BitmapFactory.Options();previewOptions.inSampleSize=2;
+        Bitmap bitmap=data==null?null:BitmapFactory.decodeByteArray(data,0,data.length,previewOptions);
         photoPreview.setImageBitmap(bitmap);photoPreview.setVisibility(bitmap==null?View.GONE:View.VISIBLE);
         photoStatus.setText(bitmap==null?"Kein Etikettenfoto (optional)":pendingPicture!=null?
-            serialCapture?"Foto bereit. Oben vormerken und nächste Flasche fotografieren.":"Foto bereit – wird mit Flasche(n) gespeichert.":"Gespeichertes Etikettenfoto");
+            serialCapture?"Foto bereit. Im Serienmodus vormerken oder auslesen.":"Foto bereit · Auslesen optional.":"Gespeichertes Etikettenfoto");
         updateSerialControl();
     }
     private void updateSerialControl(){
@@ -1863,8 +2016,8 @@ public final class MainActivity extends Activity {
             startActivityForResult(i,CAMERA);
         }catch(Exception e){error("Kamera nicht verfügbar. Nimm ein Foto mit der Kamera-App auf und wähle es anschliessend aus.");}
     }
-    private void confirmBack() { new AlertDialog.Builder(this).setTitle("Zur Übersicht?").setMessage("Nicht gespeicherte Änderungen gehen verloren.").setNegativeButton("Weiter bearbeiten",null).setPositiveButton("Zurück",(d,w)->home()).show(); }
-    @Override public void onBackPressed() { if(editing) confirmBack(); else if(!dashboard){dashboard=true;history=false;home();}else super.onBackPressed(); }
+    private void confirmBack() {if(!formDirty()){finishForm();return;}new AlertDialog.Builder(this).setTitle("Erfassung verlassen?").setMessage("Nicht gespeicherte Änderungen werden verworfen.").setNegativeButton("Weiter bearbeiten",null).setPositiveButton("Verwerfen",(d,w)->finishForm()).show();}
+    @Override public void onBackPressed() { if(editing)confirmBack();else if(!dashboard||statistics){dashboard=true;statistics=false;history=false;dashboardRack=null;home();}else super.onBackPressed(); }
     private void backupMenu() {
         new AlertDialog.Builder(this).setTitle("Lokale Datensicherung")
           .setItems(new String[]{"Vollständiges Backup (JSON)","Excel-Liste (CSV, ohne Fotos)","Backup wiederherstellen"},(d,w)->{
@@ -1903,12 +2056,12 @@ public final class MainActivity extends Activity {
             }catch(Exception e){message=(request==IMPORT?"Wiederherstellung fehlgeschlagen. Alter Bestand bleibt erhalten. ":"Export fehlgeschlagen. Die Zieldatei kann unvollständig sein. ")+e.getMessage();}
             final String result=message;final boolean success=ok;
             runOnUiThread(()->{if(isFinishing()||isDestroyed())return;progress.dismiss();
-                if(success){if(request==IMPORT){history=false;query="";selectedCellar=null;Arrays.fill(filters,null);maturityFilter=0;home();}Toast.makeText(this,result,Toast.LENGTH_LONG).show();}
+                if(success){if(request==IMPORT){history=false;query="";selectedCellar=null;uiPrefs().edit().remove("selectedCellar").remove("lastIntakeCellar").apply();Arrays.fill(filters,null);maturityFilter=0;home();}Toast.makeText(this,result,Toast.LENGTH_LONG).show();}
                 else error(result);
             });
         }).start();
     }
-    private byte[] image(Uri uri) throws IOException {
+    private byte[] image(Uri uri,File highResolution) throws IOException {
         int orientation=ExifInterface.ORIENTATION_NORMAL;
         try(InputStream in=getContentResolver().openInputStream(uri)){
             if(in!=null)orientation=new ExifInterface(in).getAttributeInt(ExifInterface.TAG_ORIENTATION,ExifInterface.ORIENTATION_NORMAL);
@@ -1935,8 +2088,8 @@ public final class MainActivity extends Activity {
                 Bitmap corrected=Bitmap.createBitmap(bmp,0,0,bmp.getWidth(),bmp.getHeight(),transform,true);
                 if(corrected!=bmp){bmp.recycle();bmp=corrected;}
             }
-            try(FileOutputStream hi=new FileOutputStream(scanPhotoFile())){bmp.compress(Bitmap.CompressFormat.JPEG,90,hi);}
-            catch(IOException e){scanPhotoFile().delete();}
+            try(FileOutputStream hi=new FileOutputStream(highResolution)){bmp.compress(Bitmap.CompressFormat.JPEG,90,hi);}
+            catch(IOException e){highResolution.delete();}
             float scale=Math.min(1f,2000f/Math.max(bmp.getWidth(),bmp.getHeight()));
             if(scale<1){Bitmap small=Bitmap.createScaledBitmap(bmp,Math.max(1,Math.round(bmp.getWidth()*scale)),Math.max(1,Math.round(bmp.getHeight()*scale)),true);if(small!=bmp){bmp.recycle();bmp=small;}}
             for(int quality=90;quality>=45;quality-=15) {
@@ -1956,22 +2109,40 @@ public final class MainActivity extends Activity {
             throw new IOException("Bild ist zu gross. Bitte ein kleineres Foto auswählen.");
         } finally {bmp.recycle();}
     }
+    private void processPhoto(Uri uri,boolean fromCamera){
+        if(!editing||uri==null){if(fromCamera)cameraFile().delete();error("Kein Foto oder kein Erfassungsentwurf verfügbar.");return;}
+        int token=++scanToken;
+        ProgressDialog progress=new ProgressDialog(this);progress.setMessage("Etikettenfoto wird vorbereitet …");progress.setCancelable(false);progress.show();
+        new Thread(()->{
+            byte[] picture=null;String failure=null;File high=null;
+            try{high=File.createTempFile("label-working-",".jpg",getCacheDir());picture=image(uri,high);}
+            catch(Exception ex){failure=ex.getMessage()==null?"Etikettenfoto konnte nicht vorbereitet werden.":ex.getMessage();}
+            final byte[] result=picture;final String errorText=failure;final File temp=high;
+            runOnUiThread(()->{
+                if(!scanActive(token)){if(temp!=null)temp.delete();if(!isDestroyed()&&!isFinishing())progress.dismiss();return;}
+                progress.dismiss();if(fromCamera)cameraFile().delete();
+                try{
+                    if(result==null){if(temp!=null)temp.delete();error(errorText);return;}
+                    try(FileOutputStream out=new FileOutputStream(draftPhoto())){out.write(result);}
+                    scanPhotoFile().delete();
+                    if(temp!=null&&(!temp.isFile()||!temp.renameTo(scanPhotoFile())))temp.delete();
+                    pendingPicture=result;refreshPhoto();
+                    if(serialCapture&&aiReady())startAiScan();
+                }catch(Exception ex){error(ex.getMessage());}
+                finally{if(temp!=null)temp.delete();}
+            });
+        },"label-photo").start();
+    }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
         if(request==CAMERA)revokeUriPermission(CameraFileProvider.uri(getPackageName()),Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         if(result!=RESULT_OK){if(request==CAMERA)cameraFile().delete();return;}
         Uri uri=data==null?null:data.getData();
+        if(request==PHOTO||request==CAMERA){
+            processPhoto(request==CAMERA?CameraFileProvider.uri(getPackageName()):uri,request==CAMERA);return;
+        }
         try {
-            if(request==PHOTO||request==CAMERA){
-                if(!editing)throw new IOException("Erfassungsentwurf nicht verfügbar. Bitte erneut auswählen.");
-                if(request==CAMERA)uri=CameraFileProvider.uri(getPackageName());
-                if(uri==null)throw new IOException("Kein Foto erhalten.");
-                byte[] picture=image(uri);
-                try(FileOutputStream out=new FileOutputStream(draftPhoto())){out.write(picture);}
-                scanToken++;pendingPicture=picture;refreshPhoto();
-                if(aiReady())startAiScan();
-                else if(!serialCapture)scanPhoto(picture);
-            }else if(uri!=null&&request==MODEL_IMPORT)runModelSetup(uri);
+            if(uri!=null&&request==MODEL_IMPORT)runModelSetup(uri);
             else if(uri!=null&&(request==EXPORT||request==CSV))transfer(uri,request);
             else if(uri!=null&&request==IMPORT){
                 final Uri backupUri=uri;
@@ -1979,8 +2150,7 @@ public final class MainActivity extends Activity {
                     .setMessage("Alle aktuellen Flaschen, Notizen und Fotos werden durch die Datei ersetzt. Exportiere zuerst ein Backup deines jetzigen Bestands.")
                     .setNegativeButton("Abbrechen",null).setPositiveButton("Wiederherstellen",(d,w)->transfer(backupUri,IMPORT)).show();
             }
-        }catch(Exception e){if(request==CAMERA||request==PHOTO)scanPhotoFile().delete();error(e.getMessage());}
-        finally{if(request==CAMERA)cameraFile().delete();}
+        }catch(Exception e){error(e.getMessage());}
     }
     private void error(String msg) {new AlertDialog.Builder(this).setTitle("Hinweis").setMessage(msg==null?"Vorgang fehlgeschlagen.":msg).setPositiveButton("OK",null).show();}
 }
