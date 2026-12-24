@@ -252,6 +252,35 @@ final class CellarDb extends SQLiteOpenHelper {
             while(c.moveToNext())result.add(new RackLayout(string(c,"cellar"),string(c,"rack"),integer(c,"rows"),integer(c,"cols"),string(c,"prefix"),integer(c,"coordinate")));
         }return result;
     }
+    /** Move only location columns, preserving photo and all wine metadata. */
+    void moveBottle(long id,String cellar,String rack,String slot,boolean shared){
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+        try{
+            StorageAreas.Destination target=StorageAreas.destination(id,cellar,rack,slot,shared,racks(),list());
+            ContentValues patch=new ContentValues();
+            patch.put("cellar",target.cellar);patch.put("cellarKey",Bottle.normalize(target.cellar));
+            patch.put("rack",target.rack);patch.put("rackKey",Bottle.normalize(target.rack));
+            patch.put("slot",target.slot);patch.put("slotKey",Bottle.normalize(target.slot));
+            patch.put("sharedSlot",target.shared?1:0);
+            if(db.update("bottles",patch,"id=? AND consumed=0",new String[]{Long.toString(id)})!=1)
+                throw new IllegalStateException("Flasche nicht mehr im Bestand.");
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
+    /** An explicit quantity is archived atomically; stale or duplicate IDs roll back all updates. */
+    void consumeMany(List<Bottle> group){
+        if(group.isEmpty())throw new IllegalArgumentException("Keine Flaschen ausgewählt.");
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+        try{
+            HashSet<Long> ids=new HashSet<>();
+            ContentValues patch=new ContentValues();patch.put("consumed",1);
+            for(Bottle b:group){
+                if(b.id<=0||!ids.add(b.id)||db.update("bottles",patch,"id=? AND consumed=0",new String[]{Long.toString(b.id)})!=1)
+                    throw new IllegalStateException("Bestand hat sich geändert. Keine Flasche entnommen.");
+            }
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
     void consume(long id) {
         ContentValues v = new ContentValues(); v.put("consumed", 1);
         getWritableDatabase().update("bottles", v, "id=?", new String[]{Long.toString(id)});
@@ -452,4 +481,5 @@ final class CellarDb extends SQLiteOpenHelper {
         } finally {db.endTransaction();}
     }
 }
+
 

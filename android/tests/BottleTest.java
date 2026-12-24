@@ -39,6 +39,31 @@ public final class BottleTest {
         Bottle occupiedNext=Bottle.pendingLabel("Privatkeller","Wand","A-02");
         check(wallSerial.serialNext(java.util.Arrays.asList(pending,occupiedNext),0)==2);
         check(wallSerial.index("A01")==0);
+        Bottle stored=new Bottle();stored.id=71;stored.name="Cuvée";stored.cellar="Privatkeller";stored.rack="Kartons";stored.slot="Fach 2";stored.sharedSlot=true;
+        Bottle stored2=stored.additionalVintage(2022);stored2.id=72;stored2.rack="kartons";stored2.slot="fach 2";
+        Bottle archived=stored.additionalVintage(2019);archived.id=73;archived.consumed=true;
+        Bottle other=stored.additionalVintage(2023);other.id=74;other.cellar="Jahrgangskeller";
+        Bottle grid=stored.additionalVintage(2024);grid.id=75;grid.rack="Wand";grid.slot="A01";grid.sharedSlot=false;
+        Bottle noPlace=new Bottle();noPlace.id=76;noPlace.name="Unsortiert";noPlace.cellar="Privatkeller";
+        java.util.List<Bottle> sampleStock=java.util.Arrays.asList(stored,stored2,archived,other,grid,noPlace);
+        java.util.List<RackLayout> sampleLayouts=java.util.Collections.singletonList(wallSerial);
+        java.util.List<StorageAreas.Area> areas=StorageAreas.unconfigured(sampleStock,sampleLayouts,"Privatkeller");
+        check(areas.size()==2&&areas.get(0).rack.isEmpty()&&areas.get(0).count==1&&areas.get(0).bins.isEmpty());
+        check(areas.get(1).count==2&&areas.get(1).bins.size()==1&&areas.get(1).bins.get(0).count==2&&areas.get(1).bins.get(0).shared);
+        check(StorageAreas.unconfigured(sampleStock,sampleLayouts,null).size()==3);
+        check(StorageAreas.withdrawalQuantity(" 2 ",2)==2);
+        invalid(()->StorageAreas.withdrawalQuantity("3",2));
+        invalid(()->StorageAreas.withdrawalQuantity("0",2));
+        invalid(()->StorageAreas.withdrawalQuantity("1.5",2));
+        check(StorageAreas.destination(71,"Privatkeller","Wand","A02",false,sampleLayouts,sampleStock).slot.equals("A-02"));
+        invalid(()->StorageAreas.destination(71,"Privatkeller","Wand","A-01",false,sampleLayouts,sampleStock));
+        invalid(()->StorageAreas.destination(71,"Privatkeller","Wand","A-02",true,sampleLayouts,sampleStock));
+        invalid(()->StorageAreas.destination(71,"Privatkeller","Kartons","Fach 2",false,sampleLayouts,sampleStock));
+        check(StorageAreas.destination(75,"Privatkeller","Kartons","Fach 2",true,sampleLayouts,sampleStock).shared);
+        check(StorageAreas.destination(75,"Privatkeller","","",false,sampleLayouts,sampleStock).rack.isEmpty());
+        check(StorageAreas.destination(75,"Privatkeller","Wand","A-01",false,sampleLayouts,sampleStock).slot.equals("A-01"));
+        check(stored.rack.equals("Kartons")&&grid.slot.equals("A01")); // preview must never change source
+
         Bottle legacy=Bottle.pendingLabel("Privatkeller","Wand","A01");
         check(wallSerial.occupied(java.util.Arrays.asList(legacy))[0]==legacy);
         java.util.HashSet<Integer> visited=new java.util.HashSet<>();
@@ -178,5 +203,6 @@ public final class BottleTest {
         System.out.println("Bottle domain checks passed: "+checks);
     }
 }
+
 
 

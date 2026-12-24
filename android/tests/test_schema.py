@@ -160,3 +160,29 @@ assert db.execute("SELECT count(*) FROM bottles WHERE cellarKey='home'").fetchon
 assert db.execute("SELECT count(*) FROM bottles WHERE cellarKey<>'home'").fetchone()[0]==before_other
 assert db.execute("SELECT count(*) FROM rack_layouts WHERE cellarKey='other'").fetchone()[0]==1
 print("SQLite: cellar deletion is scoped; rollback preserves records and racks.")
+
+
+# Location-only updates and multi-withdrawal leave historical metadata and photos intact.
+u=add_cellar(db,"Privat","Kartons","Fach 1",1)
+v=add_cellar(db,"Privat","Kartons","Fach 1",1)
+w=add_cellar(db,"Privat","Kartons","Fach 1",1)
+db.execute("UPDATE bottles SET name='Pinot',vintage=2021,notes='Tasting',photo=?,priceCents=3300 WHERE id=?", (b"image",u))
+db.commit()
+try:
+    with db:
+        for ident in (u,-1):
+            if db.execute("UPDATE bottles SET consumed=1 WHERE id=? AND consumed=0",(ident,)).rowcount!=1:
+                raise RuntimeError("stale selection")
+except RuntimeError:
+    pass
+assert db.execute("SELECT consumed FROM bottles WHERE id=?",(u,)).fetchone()==(0,)
+with db:
+    for ident in (v,w):
+        assert db.execute("UPDATE bottles SET consumed=1 WHERE id=? AND consumed=0",(ident,)).rowcount==1
+assert db.execute("SELECT count(*) FROM bottles WHERE cellarKey='privat' AND consumed=0").fetchone()==(1,)
+with db:
+    assert db.execute("UPDATE bottles SET cellar=?,cellarKey=?,rack=?,rackKey=?,slot=?,slotKey=?,sharedSlot=? WHERE id=? AND consumed=0",
+        ("Jahrgang","jahrgang","Regal","regal","A-01","a-01",0,u)).rowcount==1
+assert db.execute("SELECT name,vintage,notes,photo,priceCents,cellarKey,slotKey FROM bottles WHERE id=?",(u,)).fetchone()==("Pinot",2021,"Tasting",b"image",3300,"jahrgang","a-01")
+assert db.execute("SELECT count(*) FROM bottles WHERE cellarKey='privat' AND consumed=1").fetchone()==(2,)
+print("SQLite: partial withdrawal, stale-selection rollback and location-only move preserve metadata and photo.")
