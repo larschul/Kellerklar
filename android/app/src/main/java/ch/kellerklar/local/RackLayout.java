@@ -58,6 +58,21 @@ final class RackLayout {
         }
         return found;
     }
+    /** A visual move requires the selected bottle to still occupy that source
+     * position; never overwrite an occupied destination or put a known
+     * standard-size bottle in the reserved large-bottle row. */
+    String visualMoveTarget(long sourceId,int from,int to,List<Bottle> stock){
+        if(from<0||from>=slots.length||to<0||to>=slots.length||from==to)
+            throw new IllegalArgumentException("Bitte zwei verschiedene gültige Plätze wählen.");
+        Bottle[] current=occupied(stock);
+        Bottle source=current[from];
+        if(source==null||source.id!=sourceId||source.sharedSlot)
+            throw new IllegalArgumentException("Der ursprüngliche Platz hat sich geändert.");
+        if(current[to]!=null)throw new IllegalArgumentException("Dieser Platz ist bereits belegt.");
+        if(reserved(to)&&source.bottleMl!=null&&source.bottleMl<=750)
+            throw new IllegalArgumentException("Reihe L ist für Grossflaschen reserviert.");
+        return slot(to);
+    }
     boolean moduleOrder(){return mode==LETTER_ROW&&rows==12&&cols==24;}
     boolean reserved(int index){return mode==LETTER_ROW&&rows==12&&index/cols==rows-1;}
     /** Four-column modules, left to right, top to bottom within each module.

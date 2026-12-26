@@ -679,31 +679,45 @@ public final class MainActivity extends Activity {
         }));dialog.show();
     }
     private void rackView(RackLayout layout){rackView(layout,layout.mode==RackLayout.LETTER_ROW);}
-    private void rackView(RackLayout layout,boolean compact){
+    private void rackView(RackLayout layout,boolean compact){rackView(layout,compact,null,false,-1);}
+    private void rackView(RackLayout layout,boolean compact,RackZoomViewport.Position position,boolean moving,int selected){
         List<Bottle> stock=db.list();Bottle[] occupied=layout.occupied(stock);
         LinearLayout panel=vertical();panel.setPadding(dp(8),dp(6),dp(8),dp(8));
         int used=0;for(Bottle b:occupied)if(b!=null)used++;
         panel.addView(label(used+" belegt · "+(occupied.length-used)+" frei · "+layout.rows+" × "+layout.cols,15,WINE,true));
-        panel.addView(label("Freien Platz antippen oder eingeben. Belegten Platz antippen: Wein anzeigen.",13,MUTED,false));
-        if(layout.moduleOrder())panel.addView(label("Modulweise 4 Spalten von A bis K; L für Grossflaschen.",13,MUTED,false));
+        TextView rackHint=label("Platz antippen · Mit zwei Fingern zoomen",13,MUTED,false);
+        panel.addView(rackHint);
+        if(layout.moduleOrder())panel.addView(label("A–K: Standardplätze · L: Grossflaschen",12,MUTED,false));
         int free=layout.firstFree(stock);
         Button nextButton=free<0?null:button("Nächster: "+layout.slot(free),true,()->{});
         gap(panel,8);
         Button manual=button("Platz eingeben",false,()->{});
         if(nextButton!=null)pair(panel,nextButton,manual);
         else panel.addView(manual,new LinearLayout.LayoutParams(-1,dp(48)));
-        Button viewMode=layout.mode==RackLayout.LETTER_ROW?button(compact?"Etikettenfotos anzeigen":"Gesamte Regalwand anzeigen",false,()->{}):null;
-        if(viewMode!=null)panel.addView(viewMode,new LinearLayout.LayoutParams(-1,dp(48)));
-        // Each compartment uses shading and depth plus the actual saved label photo.
-        HorizontalScrollView hscroll=new HorizontalScrollView(this);ScrollView vscroll=new ScrollView(this);
+        Button viewMode=layout.mode==RackLayout.LETTER_ROW?button(compact?"Etikettenfotos":"Regalübersicht",false,()->{}):null;
+        Button moveMode=button("Verschieben",false,()->{});
+        if(viewMode!=null)pair(panel,viewMode,moveMode);
+        else panel.addView(moveMode,new LinearLayout.LayoutParams(-1,dp(48)));
+        // The enlarged grid occupies real scrollable space and retains normal cell hit testing.
         LinearLayout grid=vertical();grid.setPadding(dp(5),dp(5),dp(5),dp(5));grid.setBackground(rounded(0xff76543d,6));
-        hscroll.addView(grid);vscroll.addView(hscroll);panel.addView(vscroll,new LinearLayout.LayoutParams(-1,0,1));
+        RackZoomViewport viewport=new RackZoomViewport(this,grid);
+        LinearLayout zoomRow=horizontal();
+        Button minus=button("−",false,()->viewport.step(1f/1.35f));minus.setContentDescription("Regal verkleinern");
+        Button reset=button("100 %",false,viewport::reset);reset.setContentDescription("Zoom zurücksetzen");
+        Button plus=button("+",false,()->viewport.step(1.35f));plus.setContentDescription("Regal vergrössern");
+        zoomRow.addView(minus,new LinearLayout.LayoutParams(0,dp(44),1));
+        zoomRow.addView(reset,new LinearLayout.LayoutParams(0,dp(44),2));
+        zoomRow.addView(plus,new LinearLayout.LayoutParams(0,dp(44),1));panel.addView(zoomRow);
+        viewport.setZoomListener(level->{reset.setText(Math.round(100*level)+" %");minus.setEnabled(level>RackZoomViewport.MIN+.001f);plus.setEnabled(level<RackZoomViewport.MAX-.001f);});
+        panel.addView(viewport,new LinearLayout.LayoutParams(-1,0,1));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(layout.rack+" · "+layout.cellar).setView(panel)
             .setNegativeButton("Übersicht",null).setNeutralButton("Konfigurieren",(d,w)->rackConfig(layout,false))
             .setPositiveButton("Module",(d,w)->rackMenu()).create();
+        RackMoveController move=new RackMoveController(dialog,layout,compact,occupied,viewport,rackHint,moveMode,nextButton,manual);
         if(nextButton!=null)nextButton.setOnClickListener(v->{dialog.dismiss();intakeAt(layout,free);});
         manual.setOnClickListener(v->chooseSlot(layout,free<0?"":layout.slot(free),pos->{dialog.dismiss();intakeAt(layout,pos);}));
-        if(viewMode!=null)viewMode.setOnClickListener(v->{dialog.dismiss();rackView(layout,!compact);});
+        moveMode.setOnClickListener(v->move.setMode(!move.enabled,-1));
+        if(viewMode!=null)viewMode.setOnClickListener(v->{dialog.dismiss();rackView(layout,!compact,null,move.enabled,move.source);});
         // A contiguous miniature wall for neighbouring modules; tap to open the readable compartment view.
         List<RackLayout> neighbours=new ArrayList<>();
         for(RackLayout r:db.racks())if(Bottle.matchesValue(r.cellar,layout.cellar))neighbours.add(r);
@@ -746,8 +760,7 @@ public final class MainActivity extends Activity {
                     TextView cell=label(b==null?"·":"●",14,b==null?0xff846b51:0xffe5efc8,true);
                     cell.setGravity(android.view.Gravity.CENTER);GradientDrawable tile=rounded(b==null?(layout.reserved(i)?0xffc8b7d9:0xffd9c5a5):0xff375a41,2);tile.setStroke(dp(1),0xff45352c);cell.setBackground(tile);
                     LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(width),dp(31));if(col>0&&col%4==0)lp.setMarginStart(dp(2));line.addView(cell,lp);
-                    cell.setContentDescription(layout.slot(i)+(b==null?", frei":", "+b.name));cell.setFocusable(true);cell.setOnClickListener(v->{if(b==null){dialog.dismiss();intakeAt(layout,i);}else rackBottleActions(dialog,layout,b);});
-                    if(b!=null)cell.setOnLongClickListener(v->{rackBottleActions(dialog,layout,b);return true;});
+                    move.bind(cell,i);
                 }
             }
             grid.addView(label("● Belegt    · Frei"+(layout.moduleOrder()?"    L: Grossflaschen":""),12,WHITE,false));
@@ -770,14 +783,13 @@ public final class MainActivity extends Activity {
                     cell.addView(label("Frei",12,WHITE,false));
                 }
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(90),dp(118));lp.setMargins(dp(2),dp(2),dp(2),dp(2));line.addView(cell,lp);
-                cell.setContentDescription(layout.slot(i)+(b==null?", frei":", "+b.name));
-                cell.setFocusable(true);cell.setClickable(true);
-                cell.setOnClickListener(v->{if(b==null){dialog.dismiss();intakeAt(layout,i);}else rackBottleActions(dialog,layout,b);});
-                if(b!=null)cell.setOnLongClickListener(v->{rackBottleActions(dialog,layout,b);return true;});
+                move.bind(cell,i);
             }
         }
+        move.setMode(moving,selected);
         dialog.show();
-        dialog.getWindow().setLayout(-1,Math.min(getResources().getDisplayMetrics().heightPixels-dp(90),dp(740)));
+        dialog.getWindow().setLayout(-1,Math.min(getResources().getDisplayMetrics().heightPixels-dp(70),dp(820)));
+        viewport.restore(position);
         if(!thumbnailIds.isEmpty()){
             java.util.concurrent.atomic.AtomicBoolean cancelled=new java.util.concurrent.atomic.AtomicBoolean();
             dialog.setOnDismissListener(d->cancelled.set(true));
@@ -794,13 +806,88 @@ public final class MainActivity extends Activity {
             },"rack-thumbnails").start();
         }
     }
-    private void rackBottleActions(AlertDialog rackDialog,RackLayout layout,Bottle b){
+    /** Select then tap the free destination. A selection never changes stock. */
+    private final class RackMoveController {
+        final AlertDialog dialog;
+        final RackLayout layout;
+        final boolean compact;
+        final Bottle[] occupied;
+        final RackZoomViewport viewport;
+        final TextView hint;
+        final Button toggle,next,manual;
+        final View[] cells;
+        boolean enabled;
+        int source=-1;
+        RackMoveController(AlertDialog dialog,RackLayout layout,boolean compact,Bottle[] occupied,
+                           RackZoomViewport viewport,TextView hint,Button toggle,Button next,Button manual){
+            this.dialog=dialog;this.layout=layout;this.compact=compact;this.occupied=occupied;
+            this.viewport=viewport;this.hint=hint;this.toggle=toggle;this.next=next;this.manual=manual;
+            cells=new View[occupied.length];
+        }
+        void bind(View cell,int i){
+            cells[i]=cell;
+            Bottle b=occupied[i];
+            cell.setContentDescription(layout.slot(i)+(b==null?", frei":", "+b.name));cell.setFocusable(true);
+            cell.setOnClickListener(v->tap(i));
+            if(b!=null)cell.setOnLongClickListener(v->{
+                if(enabled)setMode(true,i);
+                else rackBottleActions(dialog,layout,b,()->setMode(true,i),compact,viewport);
+                return true;
+            });
+        }
+        void setMode(boolean active,int index){
+            if(source>=0&&cells[source]!=null){cells[source].setForeground(null);cells[source].setSelected(false);}
+            enabled=active;
+            source=active&&index>=0&&index<occupied.length&&occupied[index]!=null&&!occupied[index].sharedSlot?index:-1;
+            toggle.setText(active?"Fertig":"Verschieben");
+            if(next!=null)next.setEnabled(!active);manual.setEnabled(!active);
+            if(!active){hint.setText("Platz antippen · Mit zwei Fingern zoomen");hint.setTextColor(MUTED);return;}
+            hint.setTextColor(WINE);
+            if(source<0)hint.setText("Verschieben: Belegten Platz wählen.");
+            else{
+                hint.setText(layout.slot(source)+" ausgewählt · Freien Zielplatz antippen");
+                GradientDrawable highlight=rounded(0x55ffe470,3);highlight.setStroke(dp(3),0xffffdf55);
+                if(cells[source]!=null){cells[source].setForeground(highlight);cells[source].setSelected(true);}
+            }
+        }
+        void tap(int i){
+            Bottle b=occupied[i];
+            if(!enabled){
+                if(b==null){dialog.dismiss();intakeAt(layout,i);}
+                else rackBottleActions(dialog,layout,b,()->setMode(true,i),compact,viewport);
+                return;
+            }
+            if(source<0){
+                if(b==null){Toast.makeText(MainActivity.this,"Zuerst eine Flasche auswählen.",Toast.LENGTH_SHORT).show();return;}
+                if(b.sharedSlot){error("Bitte diese Flasche über die Bestandsansicht umlagern.");return;}
+                setMode(true,i);return;
+            }
+            if(i==source){setMode(true,-1);return;}
+            if(b!=null){Toast.makeText(MainActivity.this,"Zielplatz belegt. Bitte einen freien Platz wählen.",Toast.LENGTH_SHORT).show();return;}
+            final int from=source;final Bottle chosen=occupied[from];
+            try{layout.visualMoveTarget(chosen.id,from,i,db.list());}catch(Exception e){error(e.getMessage());return;}
+            String warning=layout.reserved(i)?"\n\nReihe L ist für Grossflaschen reserviert.":"";
+            new AlertDialog.Builder(MainActivity.this).setTitle("Flasche verschieben?")
+                .setMessage(chosen.name+(chosen.vintage==null?"":" "+chosen.vintage)+"\n"+layout.slot(from)+" → "+layout.slot(i)+warning)
+                .setNegativeButton("Abbrechen",null).setPositiveButton("Verschieben",(d,w)->{
+                    try{
+                        String target=layout.visualMoveTarget(chosen.id,from,i,db.list());
+                        db.moveBottle(chosen.id,layout.cellar,layout.rack,target,false);
+                        RackZoomViewport.Position pos=viewport.position();
+                        dialog.dismiss();home();rackView(layout,compact,pos,true,-1);
+                        Toast.makeText(MainActivity.this,"Flasche nach "+target+" verschoben",Toast.LENGTH_SHORT).show();
+                    }catch(Exception e){error(e.getMessage());}
+                }).show();
+        }
+    }
+    private void rackBottleActions(AlertDialog rackDialog,RackLayout layout,Bottle b,Runnable visualMove,boolean compact,RackZoomViewport viewport){
         List<Bottle> one=java.util.Collections.singletonList(b);
-        Runnable refresh=()->{rackDialog.dismiss();home();rackView(layout);};
+        Runnable refresh=()->{RackZoomViewport.Position pos=viewport.position();rackDialog.dismiss();home();rackView(layout,compact,pos,false,-1);};
         new AlertDialog.Builder(this).setTitle(b.name+(b.vintage==null?"":" · "+b.vintage)+" · "+b.slot)
-            .setItems(new String[]{"Entnehmen","Umlagern","Details bearbeiten"},(d,w)->{
+            .setItems(new String[]{"Entnehmen","Im Regal verschieben","Anderen Lagerort wählen","Details bearbeiten"},(d,w)->{
                 if(w==0)confirmConsume(one,refresh);
-                else if(w==1)moveBottleDialog(b,refresh);
+                else if(w==1)visualMove.run();
+                else if(w==2)moveBottleDialog(b,refresh);
                 else{rackDialog.dismiss();openRackBottle(layout,b);}
             }).setNegativeButton("Schliessen",null).show();
     }

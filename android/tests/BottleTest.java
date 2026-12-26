@@ -174,6 +174,18 @@ public final class BottleTest {
         check(wall.index("l-24")==287&&wall.index("A-25")==-1&&wall.index("M-01")==-1);
         check(wall.startIndex("A-24",2)==23);check(wall.slot(wall.startIndex("A-24",2)+1).equals("B-01"));
         invalid(()->wall.startIndex("L-24",2));invalid(()->new RackLayout("Home","Invalid",27,4,"",RackLayout.LETTER_ROW));
+        // Visual relocation uses fixed coordinates and current stock, not the old screen snapshot.
+        Bottle movingBottle=new Bottle();movingBottle.id=42;movingBottle.cellar="Home";movingBottle.rack="Einzelflaschen";movingBottle.slot="A01";movingBottle.bottleMl=750;
+        Bottle blocked=new Bottle();blocked.id=43;blocked.cellar="Home";blocked.rack="Einzelflaschen";blocked.slot="B-02";
+        java.util.List<Bottle> moveStock=java.util.Arrays.asList(movingBottle,blocked);
+        check(wall.visualMoveTarget(42,0,1,moveStock).equals("A-02"));
+        invalid(()->wall.visualMoveTarget(42,0,25,moveStock));
+        invalid(()->wall.visualMoveTarget(42,0,0,moveStock));
+        invalid(()->wall.visualMoveTarget(99,0,1,moveStock));
+        invalid(()->wall.visualMoveTarget(42,0,264,moveStock));
+        movingBottle.bottleMl=1500;check(wall.visualMoveTarget(42,0,264,moveStock).equals("L-01"));
+        movingBottle.bottleMl=null;check(wall.visualMoveTarget(42,0,264,moveStock).equals("L-01"));
+        movingBottle.slot="A-03";invalid(()->wall.visualMoveTarget(42,0,1,moveStock));
         java.util.HashSet<String> wallSlots=new java.util.HashSet<>();
         for(int k=0;k<288;k++){check(wallSlots.add(wall.slot(k)));check(wall.index(wall.slot(k))==k);}
         Bottle taken=new Bottle();taken.cellar="Home";taken.rack="A";taken.slot="A-01";
