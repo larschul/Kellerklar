@@ -186,6 +186,13 @@ public final class BottleTest {
         movingBottle.bottleMl=1500;check(wall.visualMoveTarget(42,0,264,moveStock).equals("L-01"));
         movingBottle.bottleMl=null;check(wall.visualMoveTarget(42,0,264,moveStock).equals("L-01"));
         movingBottle.slot="A-03";invalid(()->wall.visualMoveTarget(42,0,1,moveStock));
+        // Exact find must use ID (not label text); repeat preserves the reserved section.
+        check(wall.findBottle(42,moveStock)==2&&wall.findBottle(43,moveStock)==25&&wall.findBottle(99,moveStock)==-1);
+        movingBottle.bottleMl=750;check(wall.repeatPosition(movingBottle,moveStock)==0);
+        movingBottle.bottleMl=1500;check(wall.repeatPosition(movingBottle,moveStock)==264);
+        movingBottle.bottleMl=null;movingBottle.slot="L-01";check(wall.repeatPosition(movingBottle,moveStock)==265);
+        movingBottle.consumed=true;check(wall.findBottle(42,moveStock)==-1);
+        movingBottle.consumed=false;
         java.util.HashSet<String> wallSlots=new java.util.HashSet<>();
         for(int k=0;k<288;k++){check(wallSlots.add(wall.slot(k)));check(wall.index(wall.slot(k))==k);}
         Bottle taken=new Bottle();taken.cellar="Home";taken.rack="A";taken.slot="A-01";

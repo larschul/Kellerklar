@@ -54,6 +54,29 @@ final class RackZoomViewport extends FrameLayout {
         zoom=clamp(p.zoom);pendingX=Math.max(0,p.x);pendingY=Math.max(0,p.y);
         scaled.requestLayout();applyScrollLater();notifyZoom();
     }
+    /** Center the exact compartment, using its unscaled coordinates. */
+    void reveal(View target,float level){
+        if(target==null)return;
+        Runnable center=()->{
+            View child=target;float x=target.getWidth()/2f,y=target.getHeight()/2f;
+            while(child!=scaled.content){
+                x+=child.getLeft();y+=child.getTop();
+                if(!(child.getParent() instanceof View))return;
+                child=(View)child.getParent();
+            }
+            zoom=clamp(level);
+            pendingX=Math.max(0,Math.round(x*zoom-getWidth()/2f));
+            pendingY=Math.max(0,Math.round(y*zoom-getHeight()/2f));
+            scaled.requestLayout();applyScrollLater();notifyZoom();
+        };
+        if(getWidth()>0&&target.getWidth()>0){post(center);return;}
+        getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener(){
+            @Override public void onGlobalLayout(){
+                if(getWidth()==0||target.getWidth()==0)return;
+                getViewTreeObserver().removeOnGlobalLayoutListener(this);post(center);
+            }
+        });
+    }
     @Override public boolean dispatchTouchEvent(MotionEvent event){
         int action=event.getActionMasked();
         if(action==MotionEvent.ACTION_DOWN)pinching=false;

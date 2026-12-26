@@ -73,6 +73,23 @@ final class RackLayout {
             throw new IllegalArgumentException("Reihe L ist für Grossflaschen reserviert.");
         return slot(to);
     }
+    /** Find the actual physical bottle by ID; never confuse equal wine names or vintages. */
+    int findBottle(long id,List<Bottle> stock){
+        Bottle[] current=occupied(stock);
+        for(int i=0;i<current.length;i++)if(current[i]!=null&&current[i].id==id&&!current[i].sharedSlot)return i;
+        return -1;
+    }
+    /** Repeat an intake at a free address of the same size class in this rack. */
+    int repeatPosition(Bottle sample,List<Bottle> stock){
+        int from=index(sample.slot);
+        boolean large=sample.bottleMl!=null?sample.bottleMl>750:from>=0&&reserved(from);
+        if(large&&reserved((rows-1)*cols)){
+            Bottle[] current=occupied(stock);
+            for(int i=(rows-1)*cols;i<current.length;i++)if(current[i]==null)return i;
+            return -1;
+        }
+        return firstFree(stock);
+    }
     boolean moduleOrder(){return mode==LETTER_ROW&&rows==12&&cols==24;}
     boolean reserved(int index){return mode==LETTER_ROW&&rows==12&&index/cols==rows-1;}
     /** Four-column modules, left to right, top to bottom within each module.
