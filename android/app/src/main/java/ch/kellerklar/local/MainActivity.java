@@ -704,11 +704,11 @@ public final class MainActivity extends Activity {
         LinearLayout zoomRow=horizontal();
         Button minus=button("−",false,()->viewport.step(1f/1.35f));minus.setContentDescription("Regal verkleinern");
         Button reset=button("100 %",false,viewport::reset);reset.setContentDescription("Zoom zurücksetzen");
-        Button plus=button("+",false,()->viewport.step(1.35f));plus.setContentDescription("Regal vergrössern");
+        Button zoomPlus=button("+",false,()->viewport.step(1.35f));zoomPlus.setContentDescription("Regal vergrössern");
         zoomRow.addView(minus,new LinearLayout.LayoutParams(0,dp(44),1));
         zoomRow.addView(reset,new LinearLayout.LayoutParams(0,dp(44),2));
-        zoomRow.addView(plus,new LinearLayout.LayoutParams(0,dp(44),1));panel.addView(zoomRow);
-        viewport.setZoomListener(level->{reset.setText(Math.round(100*level)+" %");minus.setEnabled(level>RackZoomViewport.MIN+.001f);plus.setEnabled(level<RackZoomViewport.MAX-.001f);});
+        zoomRow.addView(zoomPlus,new LinearLayout.LayoutParams(0,dp(44),1));panel.addView(zoomRow);
+        viewport.setZoomListener(level->{reset.setText(Math.round(100*level)+" %");minus.setEnabled(level>RackZoomViewport.MIN+.001f);zoomPlus.setEnabled(level<RackZoomViewport.MAX-.001f);});
         panel.addView(viewport,new LinearLayout.LayoutParams(-1,0,1));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(layout.rack+" · "+layout.cellar).setView(panel)
             .setNegativeButton("Übersicht",null).setNeutralButton("Konfigurieren",(d,w)->rackConfig(layout,false))
