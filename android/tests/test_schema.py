@@ -186,3 +186,36 @@ with db:
 assert db.execute("SELECT name,vintage,notes,photo,priceCents,cellarKey,slotKey FROM bottles WHERE id=?",(u,)).fetchone()==("Pinot",2021,"Tasting",b"image",3300,"jahrgang","a-01")
 assert db.execute("SELECT count(*) FROM bottles WHERE cellarKey='privat' AND consumed=1").fetchone()==(2,)
 print("SQLite: partial withdrawal, stale-selection rollback and location-only move preserve metadata and photo.")
+
+
+# Move the entire active shared compartment across cellars in one location-only SQL update.
+a=add_cellar(db,"Privat","Grossregal","Fach 3",1)
+b=add_cellar(db,"Privat","Grossregal","Fach 3",1)
+hist=add_cellar(db,"Privat","Grossregal","Fach 3",1)
+neighbour=add_cellar(db,"Privat","Grossregal","Fach 4",1)
+existing=add_cellar(db,"Verkostung","Grossregal","Fach 3",1)
+blocked=add_cellar(db,"Verkostung","Grossregal","Einzelplatz",0)
+db.execute("UPDATE bottles SET name='Merlot',vintage=2017,notes='Notiz',photo=?,priceCents=4200 WHERE id=?",(b"label",a))
+db.execute("UPDATE bottles SET name='Riesling',vintage=2024,notes='Andere Notiz' WHERE id=?",(b,))
+db.execute("UPDATE bottles SET consumed=1 WHERE id=?",(hist,))
+db.commit()
+# A conflicting single-place target must roll back every source bottle.
+move="UPDATE bottles SET cellar=?,cellarKey=?,rack=?,rackKey=?,slot=?,slotKey=? WHERE consumed=0 AND sharedSlot=1 AND cellarKey=? AND rackKey=? AND slotKey=?"
+try:
+    with db:
+        db.execute(move,("Verkostung","verkostung","Grossregal","grossregal","Einzelplatz","einzelplatz","privat","grossregal","fach 3"))
+        assert False,"single-place target was accepted"
+except sqlite3.IntegrityError:
+    pass
+assert db.execute("SELECT cellarKey FROM bottles WHERE id IN (?,?) ORDER BY id",(a,b)).fetchall()==[("privat",),("privat",)]
+# The source and target are scoped to exact physical compartments; archive and neighbouring bottles do not move.
+with db:
+    assert db.execute(move,("Verkostung","verkostung","Grossregal","grossregal","Fach 3","fach 3","privat","grossregal","fach 3")).rowcount==2
+assert db.execute("SELECT count(*) FROM bottles WHERE consumed=0 AND cellarKey='verkostung' AND rackKey='grossregal' AND slotKey='fach 3'").fetchone()[0]==3
+assert db.execute("SELECT count(*) FROM bottles WHERE consumed=0 AND cellarKey='privat' AND rackKey='grossregal' AND slotKey='fach 3'").fetchone()[0]==0
+assert db.execute("SELECT name,vintage,notes,photo,priceCents,cellarKey FROM bottles WHERE id=?",(a,)).fetchone()==("Merlot",2017,"Notiz",b"label",4200,"verkostung")
+assert db.execute("SELECT name,vintage,notes,cellarKey FROM bottles WHERE id=?",(b,)).fetchone()==("Riesling",2024,"Andere Notiz","verkostung")
+assert db.execute("SELECT cellarKey,slotKey,consumed FROM bottles WHERE id=?",(hist,)).fetchone()==("privat","fach 3",1)
+assert db.execute("SELECT cellarKey,slotKey,consumed FROM bottles WHERE id=?",(neighbour,)).fetchone()==("privat","fach 4",0)
+assert db.execute("SELECT cellarKey,slotKey FROM bottles WHERE id=?",(existing,)).fetchone()==("verkostung","fach 3")
+print("SQLite: full compartment move/merge preserves IDs, labels, vintages and history; single-slot conflicts roll back.")

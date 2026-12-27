@@ -118,3 +118,10 @@ The Android module is licensed under the repository's AGPL-3.0 license. It uses 
 - A single action **Finden** opens the actual bottle's physical rack, highlights its specific address and centers/zooms there. Grossfächer show the location and offer the bin contents. The original inventory view stays under the rack dialog.
 - The home screen offers direct camera capture or manual entry. Existing wine entries retain a contextual **Weitere Flaschen erfassen** action which copies wine identity and vintage, proposes a free address in the correct size section (or the existing shared bin), and does not copy purchase data, notes, critic ratings, photo or market value.
 - No schema or backup-format change. Test real device: many saved photos, fast typing, empty photos, multiple equal wines at different addresses, scroll position when returning from rack, L-row repeat, filled rack, active/archive switch, direct camera cancellation. Verify that counts, locations, photos and all stored data remain unchanged by read-only actions.
+
+## 0.24-alpha — move an entire shared compartment
+
+- From Regale → Grossfach or the exact compartment's filtered inventory, choose “Alle Flaschen verschieben”. Select a different cellar (or type a new name); rack and compartment default to the current address and remain editable.
+- Existing shared compartments can be selected as a destination. Before committing, the confirmation shows the exact source and destination, all active bottles to move and any resulting merge count.
+- The transaction revalidates source and target bottle IDs and updates only location columns on active shared-compartment records. Bottle IDs, label images, wine metadata, multiple vintages and the archive are preserved; a configured single-slot rack or incompatible place is rejected. No schema or backup format change.
+- Manual device check: move a mixed-wine compartment to a new cellar, then merge into an existing compartment; confirm the original compartment is empty, destination counts agree, and photos and archive remain intact.

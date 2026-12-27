@@ -267,6 +267,25 @@ final class CellarDb extends SQLiteOpenHelper {
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
+    /** Move every active bottle of the source compartment in one transaction, retaining IDs, photos and wine data. */
+    int moveBin(StorageAreas.BinMove approved){
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+        try{
+            StorageAreas.Destination target=approved.target;
+            StorageAreas.BinMove current=StorageAreas.planBinMove(approved.sourceCellar,approved.sourceRack,approved.sourceSlot,
+                target.cellar,target.rack,target.slot,racks(),list());
+            StorageAreas.requireSameBinMove(approved,current);
+            ContentValues patch=new ContentValues();
+            patch.put("cellar",target.cellar);patch.put("cellarKey",Bottle.normalize(target.cellar));
+            patch.put("rack",target.rack);patch.put("rackKey",Bottle.normalize(target.rack));
+            patch.put("slot",target.slot);patch.put("slotKey",Bottle.normalize(target.slot));
+            int moved=db.update("bottles",patch,"consumed=0 AND sharedSlot=1 AND cellarKey=? AND rackKey=? AND slotKey=?",
+                new String[]{Bottle.normalize(approved.sourceCellar),Bottle.normalize(approved.sourceRack),Bottle.normalize(approved.sourceSlot)});
+            if(moved!=approved.sourceIds.size())
+                throw new IllegalStateException("Fachinhalt hat sich geändert. Keine Flasche verschoben.");
+            db.setTransactionSuccessful();return moved;
+        }finally{db.endTransaction();}
+    }
     /** An explicit quantity is archived atomically; stale or duplicate IDs roll back all updates. */
     void consumeMany(List<Bottle> group){
         if(group.isEmpty())throw new IllegalArgumentException("Keine Flaschen ausgewählt.");

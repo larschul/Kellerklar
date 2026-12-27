@@ -68,6 +68,29 @@ public final class BottleTest {
         check(StorageAreas.destination(75,"Privatkeller","Wand","A-01",false,sampleLayouts,sampleStock).slot.equals("A-01"));
         check(stored.rack.equals("Kartons")&&grid.slot.equals("A01")); // preview must never change source
 
+        // A compartment move includes different wine identities and vintages, but not its archive or neighbours.
+        stored2.name="Other vintage and wine";
+        StorageAreas.BinMove binMove=StorageAreas.planBinMove("privatkeller","kartons","FACH 2",
+            "Jahrgangskeller","Kartons","Fach 2",sampleLayouts,sampleStock);
+        check(binMove.sourceIds.equals(java.util.Arrays.asList(71L,72L)));
+        check(binMove.targetIds.equals(java.util.Collections.singletonList(74L)));
+        check(binMove.target.shared&&binMove.target.cellar.equals("Jahrgangskeller"));
+        check(stored.cellar.equals("Privatkeller")&&stored2.cellar.equals("Privatkeller"));
+        invalid(()->StorageAreas.planBinMove("Privatkeller","Kartons","Fach 2","Privatkeller","kartons","fach 2",sampleLayouts,sampleStock));
+        invalid(()->StorageAreas.planBinMove("Privatkeller","Kartons","Fach 2","Privatkeller","Wand","A02",sampleLayouts,sampleStock));
+        invalid(()->StorageAreas.planBinMove("Privatkeller","Wand","A01","Jahrgangskeller","Kartons","Fach 2",sampleLayouts,sampleStock));
+        invalid(()->StorageAreas.planBinMove("Privatkeller","Kartons","Fach X","Jahrgangskeller","Kartons","Fach 2",sampleLayouts,sampleStock));
+        invalid(()->StorageAreas.planBinMove("Privatkeller","Kartons","Fach 2","Jahrgangskeller","Kartons","",sampleLayouts,sampleStock));
+        StorageAreas.BinMove newBin=StorageAreas.planBinMove("Privatkeller","Kartons","Fach 2",
+            "Neuer Keller","Grossregal","Fach 3",sampleLayouts,sampleStock);
+        check(newBin.targetIds.isEmpty()&&newBin.sourceIds.equals(binMove.sourceIds));
+        StorageAreas.requireSameBinMove(binMove,binMove);
+        stored2.consumed=true;
+        StorageAreas.BinMove stale=StorageAreas.planBinMove("Privatkeller","Kartons","Fach 2","Jahrgangskeller","Kartons","Fach 2",sampleLayouts,sampleStock);
+        invalid(()->StorageAreas.requireSameBinMove(binMove,stale));stored2.consumed=false;
+        other.consumed=true;
+        StorageAreas.BinMove changedTarget=StorageAreas.planBinMove("Privatkeller","Kartons","Fach 2","Jahrgangskeller","Kartons","Fach 2",sampleLayouts,sampleStock);
+        invalid(()->StorageAreas.requireSameBinMove(binMove,changedTarget));other.consumed=false;
         Bottle legacy=Bottle.pendingLabel("Privatkeller","Wand","A01");
         check(wallSerial.occupied(java.util.Arrays.asList(legacy))[0]==legacy);
         java.util.HashSet<Integer> visited=new java.util.HashSet<>();
