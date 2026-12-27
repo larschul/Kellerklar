@@ -91,6 +91,28 @@ public final class BottleTest {
         other.consumed=true;
         StorageAreas.BinMove changedTarget=StorageAreas.planBinMove("Privatkeller","Kartons","Fach 2","Jahrgangskeller","Kartons","Fach 2",sampleLayouts,sampleStock);
         invalid(()->StorageAreas.requireSameBinMove(binMove,changedTarget));other.consumed=false;
+        // Existing bottles from arbitrary source locations can be assigned without duplicating them.
+        StorageAreas.SelectedMove selection=StorageAreas.planSelectedMove(java.util.Arrays.asList(noPlace,stored2),
+            "Jahrgangskeller","Grossregal","Fach 4",true,sampleLayouts,sampleStock);
+        check(selection.sources.size()==2&&selection.targetIds.isEmpty()&&selection.target.shared);
+        check(noPlace.rack.isEmpty()&&stored2.rack.equals("kartons"));
+        StorageAreas.SelectedMove addToBin=StorageAreas.planSelectedMove(java.util.Collections.singletonList(noPlace),
+            "Jahrgangskeller","Kartons","Fach 2",true,sampleLayouts,sampleStock);
+        check(addToBin.targetIds.equals(java.util.Collections.singletonList(74L)));
+        StorageAreas.SelectedMove single=StorageAreas.planSelectedMove(java.util.Collections.singletonList(stored),
+            "Privatkeller","Wand","A02",false,sampleLayouts,sampleStock);
+        check(!single.target.shared&&single.target.slot.equals("A-02"));
+        invalid(()->StorageAreas.planSelectedMove(java.util.Arrays.asList(stored,stored2),"Privatkeller","Wand","A02",false,sampleLayouts,sampleStock));
+        invalid(()->StorageAreas.planSelectedMove(java.util.Arrays.asList(noPlace,noPlace),"Jahrgangskeller","Grossregal","Fach 4",true,sampleLayouts,sampleStock));
+        invalid(()->StorageAreas.planSelectedMove(java.util.Collections.singletonList(archived),"Jahrgangskeller","Grossregal","Fach 4",true,sampleLayouts,sampleStock));
+        invalid(()->StorageAreas.planSelectedMove(java.util.Collections.singletonList(stored),"Privatkeller","Wand","A01",false,sampleLayouts,sampleStock));
+        invalid(()->StorageAreas.planSelectedMove(java.util.Collections.singletonList(stored),"Privatkeller","Kartons","Fach 2",true,sampleLayouts,sampleStock));
+        stored.bottleMl=750;
+        invalid(()->StorageAreas.planSelectedMove(java.util.Collections.singletonList(stored),"Privatkeller","Wand","L01",false,sampleLayouts,sampleStock));
+        stored.bottleMl=null;
+        Bottle unplacedTwin=noPlace.additionalVintage(noPlace.vintage);unplacedTwin.id=99;unplacedTwin.name=noPlace.name;unplacedTwin.rack="";unplacedTwin.slot="";
+        check(StorageAreas.selectionGroupKey(unplacedTwin).equals(StorageAreas.selectionGroupKey(noPlace)));
+        check(!StorageAreas.selectionGroupKey(grid).equals(StorageAreas.selectionGroupKey(noPlace)));
         Bottle legacy=Bottle.pendingLabel("Privatkeller","Wand","A01");
         check(wallSerial.occupied(java.util.Arrays.asList(legacy))[0]==legacy);
         java.util.HashSet<Integer> visited=new java.util.HashSet<>();

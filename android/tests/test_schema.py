@@ -219,3 +219,25 @@ assert db.execute("SELECT cellarKey,slotKey,consumed FROM bottles WHERE id=?",(h
 assert db.execute("SELECT cellarKey,slotKey,consumed FROM bottles WHERE id=?",(neighbour,)).fetchone()==("privat","fach 4",0)
 assert db.execute("SELECT cellarKey,slotKey FROM bottles WHERE id=?",(existing,)).fetchone()==("verkostung","fach 3")
 print("SQLite: full compartment move/merge preserves IDs, labels, vintages and history; single-slot conflicts roll back.")
+
+
+# Selected existing physical bottles can come from different cellars or no placement.
+first=add_cellar(db,"Privat","","",0)
+second=add_cellar(db,"Privat","Grossregal","Fach 4",1)
+db.execute("UPDATE bottles SET name='Unsortiert',vintage=2020,photo=? WHERE id=?",(b"existing-label",first))
+db.commit()
+before=db.execute("SELECT count(*) FROM bottles").fetchone()[0]
+selected_move="UPDATE bottles SET cellar=?,cellarKey=?,rack=?,rackKey=?,slot=?,slotKey=?,sharedSlot=? WHERE id=? AND consumed=0"
+with db:
+    for ident in (first,second):
+        assert db.execute(selected_move,("Neuer Keller","neuer keller","Grossregal","grossregal","Fach 1","fach 1",1,ident)).rowcount==1
+assert db.execute("SELECT count(*) FROM bottles").fetchone()[0]==before
+assert db.execute("SELECT name,vintage,photo,cellarKey,sharedSlot FROM bottles WHERE id=?",(first,)).fetchone()==("Unsortiert",2020,b"existing-label","neuer keller",1)
+assert db.execute("SELECT count(*) FROM bottles WHERE cellarKey='neuer keller' AND rackKey='grossregal' AND slotKey='fach 1' AND consumed=0").fetchone()[0]==2
+# A single bottle can then move from the new shared compartment into an individual position.
+with db:
+    assert db.execute(selected_move,("Neuer Keller","neuer keller","Einzelregal","einzelregal","A01","a01",0,first)).rowcount==1
+assert db.execute("SELECT slotKey,sharedSlot,photo FROM bottles WHERE id=?",(first,)).fetchone()==("a01",0,b"existing-label")
+assert db.execute("SELECT slotKey,sharedSlot FROM bottles WHERE id=?",(second,)).fetchone()==("fach 1",1)
+assert db.execute("SELECT count(*) FROM bottles").fetchone()[0]==before
+print("SQLite: selected existing bottles can fill shared/single places without copying or losing records.")

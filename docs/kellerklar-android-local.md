@@ -125,3 +125,9 @@ The Android module is licensed under the repository's AGPL-3.0 license. It uses 
 - Existing shared compartments can be selected as a destination. Before committing, the confirmation shows the exact source and destination, all active bottles to move and any resulting merge count.
 - The transaction revalidates source and target bottle IDs and updates only location columns on active shared-compartment records. Bottle IDs, label images, wine metadata, multiple vintages and the archive are preserved; a configured single-slot rack or incompatible place is rejected. No schema or backup format change.
 - Manual device check: move a mixed-wine compartment to a new cellar, then merge into an existing compartment; confirm the original compartment is empty, destination counts agree, and photos and archive remain intact.
+
+## 0.25-alpha — fill a new rack with existing inventory
+
+- In the rack overview choose “Grossfach / Lagerbereich befüllen” → “Bereits erfasste Flaschen hinzufügen”; give the destination cellar, rack and compartment. In an existing shared compartment use the same action directly. Search the entire active inventory, including unplaced bottles. Select quantities from several wine/location groups; identical unplaced bottles are grouped.
+- Tap an empty individual position and choose “Bereits erfasste Flasche hinzufügen” to assign exactly one bottle; the fast new-intake action remains available. Reserved large-bottle slots reject known standard-sized bottles.
+- Preview the destination and any merge count; atomically move existing physical IDs and update only their location and shared/single classification. Stale source snapshots, duplicates, archived bottles and occupied single positions are rejected; no new bottles or data migration.

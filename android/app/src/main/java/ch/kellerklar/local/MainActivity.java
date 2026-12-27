@@ -667,7 +667,7 @@ public final class MainActivity extends Activity {
             new AlertDialog.Builder(this).setTitle("Regaltyp").setItems(new String[]{"Regalwand A–L / 01–24 (288 Plätze)","Einzelregal / Modul","Sechs identische Module A–F"},(d,i)->rackConfig(null,i==2,i==0)).setNegativeButton("Abbrechen",(d,i)->rackMenu()).show();
         });
         addButton(list,"Grossfach / Lagerbereich befüllen",false,()->{
-            picker.dismiss();Bottle b=new Bottle();if(selectedCellar!=null)b.cellar=selectedCellar;b.sharedSlot=true;form(b);
+            picker.dismiss();chooseGrossIntake(selectedCellar==null?cellarNames().first():selectedCellar,"","");
         });
         picker.show();
     }
@@ -685,17 +685,109 @@ public final class MainActivity extends Activity {
             labels.add(bin.slot+" · "+bin.count+" Fl."+(bin.shared?" · Grossfach":""));
             actions.add(()->binMenu(cellar,rack,bin));
         }
-        labels.add("+ Neues Fach / Platz befüllen");actions.add(()->{Bottle b=new Bottle();b.cellar=cellar;b.rack=rack;b.sharedSlot=true;returnRackCellar=cellar;returnRackName=rack;form(b);});
+        labels.add("+ Neues Fach / Platz befüllen");actions.add(()->chooseGrossIntake(cellar,rack,""));
         new AlertDialog.Builder(this).setTitle(rack+" · "+cellar).setItems(labels.toArray(new String[0]),(d,w)->actions.get(w).run())
             .setNegativeButton("Zurück", (d,w)->rackMenu()).show();
     }
     private void binMenu(String cellar,String rack,StorageAreas.Bin bin){
-        String[] items=bin.shared?new String[]{"Bestand anzeigen","Alle "+bin.count+" Flaschen verschieben","Weitere Flaschen einlagern"}:new String[]{"Bestand anzeigen"};
+        String[] items=bin.shared?new String[]{"Bestand anzeigen","Bereits erfasste Flaschen hinzufügen","Alle "+bin.count+" Flaschen verschieben","Neue Flaschen erfassen"}:new String[]{"Bestand anzeigen"};
         new AlertDialog.Builder(this).setTitle(rack+" / "+bin.slot).setItems(items,(d,w)->{
             if(w==0)showLocationStock(cellar,rack,bin.slot);
-            else if(w==1)moveBinDialog(cellar,rack,bin.slot);
+            else if(w==1)selectExistingForTarget(cellar,rack,bin.slot,true,()->showLocationStock(cellar,rack,bin.slot));
+            else if(w==2)moveBinDialog(cellar,rack,bin.slot);
             else{Bottle b=new Bottle();b.cellar=cellar;b.rack=rack;b.slot=bin.slot;b.sharedSlot=true;returnRackCellar=cellar;returnRackName=rack;form(b);}
         }).setNegativeButton("Zurück",(d,w)->areaView(cellar,rack)).show();
+    }
+    private void chooseGrossIntake(String cellar,String rack,String slot){
+        new AlertDialog.Builder(this).setTitle("Grossfach befüllen")
+            .setItems(new String[]{"Bereits erfasste Flaschen hinzufügen","Neue Flaschen erfassen"},(d,i)->{
+                if(i==0){if(!rack.isEmpty()&&!slot.isEmpty())selectExistingForTarget(cellar,rack,slot,true,()->showLocationStock(cellar,rack,slot));
+                    else chooseGrossTarget(cellar,rack,slot);}
+                else{Bottle b=new Bottle();b.cellar=cellar;b.rack=rack;b.slot=slot;b.sharedSlot=true;
+                    if(!rack.isEmpty()){returnRackCellar=cellar;returnRackName=rack;}form(b);}
+            }).setNegativeButton("Abbrechen",null).show();
+    }
+    private void chooseGrossTarget(String cellar,String rack,String slot){
+        LinearLayout body=vertical();body.setPadding(dp(20),dp(12),dp(20),dp(14));
+        EditText c=proposal(body,"Zielkeller",cellar);EditText r=proposal(body,"Zielregal",rack);EditText z=proposal(body,"Zielfach",slot);
+        addButton(body,"Keller wählen",false,()->{
+            ArrayList<String> names=new ArrayList<>(cellarNames());
+            new AlertDialog.Builder(this).setTitle("Zielkeller").setItems(names.toArray(new String[0]),(d,i)->c.setText(names.get(i))).setNegativeButton("Abbrechen",null).show();
+        });
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Grossfach festlegen").setView(body)
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Weine auswählen",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            try{
+                StorageAreas.Destination t=StorageAreas.destination(-1,val(c),val(r),val(z),true,db.racks(),db.list());
+                dialog.dismiss();selectExistingForTarget(t.cellar,t.rack,t.slot,true,()->showLocationStock(t.cellar,t.rack,t.slot));
+            }catch(Exception e){error(e.getMessage());}
+        }));dialog.show();
+    }
+    /** Search existing stock, choose quantities per wine/location, then atomically move the selected IDs. */
+    private void selectExistingForTarget(String cellar,String rack,String slot,boolean shared,Runnable after){
+        final StorageAreas.Destination target;
+        List<Bottle> stock=db.list();
+        try{target=StorageAreas.destination(-1,cellar,rack,slot,shared,db.racks(),stock);}
+        catch(Exception e){error(e.getMessage());return;}
+        LinkedHashMap<List<Object>,List<Bottle>> grouped=new LinkedHashMap<>();
+        for(Bottle b:stock)if(!b.consumed&&!StorageAreas.sameLocation(b,target.cellar,target.rack,target.slot))
+            grouped.computeIfAbsent(StorageAreas.selectionGroupKey(b),k->new ArrayList<>()).add(b);
+        ArrayList<List<Bottle>> groups=new ArrayList<>(grouped.values());
+        groups.sort(Comparator.comparing((List<Bottle> g)->!g.get(0).rack.isEmpty()).thenComparing(g->Bottle.normalize(g.get(0).name)).thenComparing(g->Bottle.normalize(g.get(0).producer)));
+        if(groups.isEmpty()){error("Keine weiteren erfassten Flaschen im Bestand.");return;}
+        int[] amount=new int[groups.size()];
+        LinearLayout body=vertical();body.setPadding(dp(16),dp(8),dp(16),dp(8));
+        body.addView(label("Ziel: "+target.cellar+" · "+target.rack+" / "+target.slot,14,WINE,true));gap(body,8);
+        EditText queryBox=new EditText(this);queryBox.setSingleLine(true);queryBox.setHint("Wein, Jahrgang oder Lagerort suchen");
+        queryBox.setTextSize(15);queryBox.setPadding(dp(10),dp(8),dp(10),dp(8));queryBox.setBackground(surface(WHITE,12,LINE));body.addView(queryBox,new LinearLayout.LayoutParams(-1,dp(48)));gap(body,8);
+        TextView selection=label("0 ausgewählt",13,MUTED,true);body.addView(selection);gap(body,4);
+        ListView choices=new ListView(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,new ArrayList<String>());
+        choices.setAdapter(adapter);body.addView(choices,new LinearLayout.LayoutParams(-1,dp(300)));
+        ArrayList<Integer> filtered=new ArrayList<>();
+        Runnable refresh=()->{
+            filtered.clear();adapter.clear();String q=val(queryBox);int total=0;
+            for(int i=0;i<groups.size();i++){
+                List<Bottle> g=groups.get(i);total+=amount[i];
+                if(g.get(0).matchesSearch(q)){
+                    filtered.add(i);adapter.add((amount[i]>0?"✓ "+amount[i]+" gewählt · ":"")+bulkLabel(g)+(g.get(0).rack.isEmpty()?" · Ohne Lagerplatz":""));
+                }
+            }
+            selection.setText(total+" "+(total==1?"Flasche":"Flaschen")+" ausgewählt");adapter.notifyDataSetChanged();
+        };
+        queryBox.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence c,int a,int b,int z){}public void onTextChanged(CharSequence c,int a,int b,int z){refresh.run();}public void afterTextChanged(Editable e){}});
+        choices.setOnItemClickListener((parent,view,pos,id)->{
+            int i=filtered.get(pos),available=groups.get(i).size();
+            if(!shared){boolean was=amount[i]==1;Arrays.fill(amount,0);if(!was)amount[i]=1;refresh.run();return;}
+            if(available==1){amount[i]=amount[i]==0?1:0;refresh.run();return;}
+            LinearLayout quantityBody=vertical();quantityBody.setPadding(dp(20),dp(8),dp(20),dp(12));
+            quantityBody.addView(label(groups.get(i).get(0).name+" · "+available+" verfügbar",15,INK,true));
+            EditText quantity=proposal(quantityBody,"Anzahl auswählen",Integer.toString(amount[i]==0?available:amount[i]));quantity.setInputType(InputType.TYPE_CLASS_NUMBER);quantity.selectAll();
+            AlertDialog number=new AlertDialog.Builder(this).setTitle("Flaschen auswählen").setView(quantityBody).setNegativeButton("Abbrechen",null)
+                .setNeutralButton("Abwählen",(d,w)->{amount[i]=0;refresh.run();}).setPositiveButton("Übernehmen",null).create();
+            number.setOnShowListener(d->number.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                try{amount[i]=StorageAreas.withdrawalQuantity(val(quantity),available);number.dismiss();refresh.run();}catch(Exception e){quantity.setError(e.getMessage());}
+            }));number.show();
+        });
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(shared?"Weine aus Bestand hinzufügen":"Flasche aus Bestand wählen").setView(body)
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Weiter",null).create();
+        dialog.setOnShowListener(d->{
+            dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+            body.setFocusableInTouchMode(true);body.requestFocus();
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                try{
+                    List<Bottle> selected=new ArrayList<>();
+                    for(int i=0;i<groups.size();i++)if(amount[i]>0)selected.addAll(groups.get(i).subList(0,amount[i]));
+                    StorageAreas.SelectedMove plan=StorageAreas.planSelectedMove(selected,target.cellar,target.rack,target.slot,shared,db.racks(),db.list());
+                    String message="Ziel: "+target.cellar+" · "+target.rack+" / "+target.slot+"\n\nDie ausgewählten Flaschen wechseln ihren bisherigen Lagerort. Es werden keine neuen Flaschen angelegt.";
+                    if(!plan.targetIds.isEmpty())message+="\n\nIm Zielfach liegen danach "+(plan.targetIds.size()+selected.size())+" Flaschen.";
+                    new AlertDialog.Builder(this).setTitle(selected.size()+(selected.size()==1?" Flasche einräumen?":" Flaschen einräumen?")).setMessage(message)
+                        .setNegativeButton("Zurück",null).setPositiveButton("Einräumen",(confirm,w)->{
+                            try{int moved=db.moveSelected(plan);dialog.dismiss();after.run();Toast.makeText(this,moved+(moved==1?" Flasche eingeräumt":" Flaschen eingeräumt"),Toast.LENGTH_SHORT).show();}
+                            catch(Exception e){error(e.getMessage());}
+                        }).show();
+                }catch(Exception e){error(e.getMessage());}
+            });
+        });refresh.run();dialog.show();
     }
     private void moveBinDialog(String sourceCellar,String sourceRack,String sourceSlot){
         List<Bottle> stock=db.list();final List<Long> initial;
@@ -975,7 +1067,12 @@ public final class MainActivity extends Activity {
         void tap(int i){
             Bottle b=occupied[i];
             if(!enabled){
-                if(b==null){dialog.dismiss();intakeAt(layout,i);}
+                if(b==null){new AlertDialog.Builder(MainActivity.this).setTitle(layout.slot(i)+" befüllen")
+                    .setItems(new String[]{"Bereits erfasste Flasche hinzufügen","Neue Flasche erfassen"},(d,w)->{
+                        if(w==0)selectExistingForTarget(layout.cellar,layout.rack,layout.slot(i),false,()->{
+                            RackZoomViewport.Position pos=viewport.position();dialog.dismiss();home();rackView(layout,compact,pos,false,-1,i);
+                        });else{dialog.dismiss();intakeAt(layout,i);}
+                    }).setNegativeButton("Abbrechen",null).show();}
                 else{locate(i);rackBottleActions(dialog,layout,b,()->setMode(true,i),compact,viewport);}
                 return;
             }
@@ -1323,6 +1420,7 @@ public final class MainActivity extends Activity {
                 List<Long> allInBin=StorageAreas.binBottleIds(currentCellar,currentRack,currentSlot,bottles);
                 if(!allInBin.isEmpty()){
                     addButton(list,"Alle "+allInBin.size()+" Flaschen im Fach verschieben",false,()->moveBinDialog(currentCellar,currentRack,currentSlot));gap(list,8);
+                    addButton(list,"Bereits erfasste Flaschen hinzufügen",false,()->selectExistingForTarget(currentCellar,currentRack,currentSlot,true,()->showLocationStock(currentCellar,currentRack,currentSlot)));gap(list,8);
                 }
             }catch(IllegalArgumentException ignored){/* a single-place bin has no bulk move */}
         }

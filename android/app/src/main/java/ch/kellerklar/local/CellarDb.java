@@ -286,6 +286,25 @@ final class CellarDb extends SQLiteOpenHelper {
             db.setTransactionSuccessful();return moved;
         }finally{db.endTransaction();}
     }
+    /** Reassign selected existing bottles without creating any new records. */
+    int moveSelected(StorageAreas.SelectedMove approved){
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+        try{
+            StorageAreas.Destination target=approved.target;
+            StorageAreas.SelectedMove current=StorageAreas.planSelectedMove(approved.sources,target.cellar,target.rack,target.slot,target.shared,racks(),list());
+            if(!current.targetIds.equals(approved.targetIds))
+                throw new IllegalArgumentException("Zielfach hat sich geändert. Bitte Auswahl erneut prüfen.");
+            ContentValues patch=new ContentValues();
+            patch.put("cellar",target.cellar);patch.put("cellarKey",Bottle.normalize(target.cellar));
+            patch.put("rack",target.rack);patch.put("rackKey",Bottle.normalize(target.rack));
+            patch.put("slot",target.slot);patch.put("slotKey",Bottle.normalize(target.slot));
+            patch.put("sharedSlot",target.shared?1:0);
+            for(Bottle b:current.sources)
+                if(db.update("bottles",patch,"id=? AND consumed=0",new String[]{Long.toString(b.id)})!=1)
+                    throw new IllegalStateException("Bestand hat sich geändert. Keine Flasche verschoben.");
+            db.setTransactionSuccessful();return current.sources.size();
+        }finally{db.endTransaction();}
+    }
     /** An explicit quantity is archived atomically; stale or duplicate IDs roll back all updates. */
     void consumeMany(List<Bottle> group){
         if(group.isEmpty())throw new IllegalArgumentException("Keine Flaschen ausgewählt.");

@@ -99,6 +99,49 @@ final class StorageAreas {
         if(!approved.sourceIds.equals(current.sourceIds)||!approved.targetIds.equals(current.targetIds))
             throw new IllegalArgumentException("Der Inhalt des Quell- oder Zielfachs hat sich geändert. Bitte Verschiebung erneut prüfen.");
     }
+    /** Group identical unplaced bottles for faster assignment; individually placed bottles remain distinguishable. */
+    static List<Object> selectionGroupKey(Bottle b){
+        if(b.sharedSlot||!b.rack.isEmpty())return b.groupKey();
+        return Arrays.asList("unplaced",Bottle.normalize(b.cellar),Bottle.normalize(b.name),Bottle.normalize(b.producer),
+            b.vintage,Bottle.normalize(b.country),Bottle.normalize(b.region),Bottle.normalize(b.grapes),Bottle.normalize(b.wineType),
+            b.drinkFrom,b.drinkUntil,b.peakFrom,b.peakUntil,b.priceCents,b.bottleMl,b.marketLowCents,b.marketValueCents,b.marketSource,
+            b.marketAsOf,b.notes,b.criticReviews,b.wineSource);
+    }
+    /** A target-first transfer of one or more existing physical bottles. */
+    static final class SelectedMove {
+        final Destination target;
+        final List<Bottle> sources;
+        final List<Long> targetIds;
+        SelectedMove(Destination target,List<Bottle> sources,List<Long> targetIds){
+            this.target=target;this.sources=java.util.Collections.unmodifiableList(new ArrayList<>(sources));
+            this.targetIds=java.util.Collections.unmodifiableList(new ArrayList<>(targetIds));
+        }
+    }
+    static SelectedMove planSelectedMove(List<Bottle> selected,String cellar,String rack,String slot,boolean shared,
+                                         List<RackLayout> layouts,List<Bottle> stock){
+        if(selected.isEmpty()||(!shared&&selected.size()!=1))throw new IllegalArgumentException(shared?"Bitte Flaschen auswählen.":"Ein Einzelplatz kann nur eine Flasche aufnehmen.");
+        Destination target=destination(-1,cellar,rack,slot,shared,layouts,stock);
+        if(target.rack.isEmpty()||target.slot.isEmpty())throw new IllegalArgumentException("Bitte Regal und Platz angeben.");
+        Map<Long,Bottle> current=new java.util.HashMap<>();
+        for(Bottle b:stock)if(!b.consumed)current.put(b.id,b);
+        java.util.Set<Long> seen=new java.util.HashSet<>();
+        for(Bottle snapshot:selected){
+            Bottle actual=current.get(snapshot.id);
+            if(snapshot.id<=0||!seen.add(snapshot.id)||actual==null||snapshot.sharedSlot!=actual.sharedSlot||
+                !sameLocation(actual,snapshot.cellar,snapshot.rack,snapshot.slot)||
+                !Bottle.matchesValue(actual.name,snapshot.name)||!Bottle.matchesValue(actual.producer,snapshot.producer)||
+                !java.util.Objects.equals(actual.vintage,snapshot.vintage))
+                throw new IllegalArgumentException("Der ausgewählte Bestand hat sich geändert. Bitte nochmals auswählen.");
+            if(sameLocation(actual,target.cellar,target.rack,target.slot))
+                throw new IllegalArgumentException("Diese Flasche liegt bereits im Zielfach.");
+            if(!shared)for(RackLayout layout:layouts)if(Bottle.matchesValue(layout.cellar,target.cellar)&&Bottle.matchesValue(layout.rack,target.rack)){
+                if(layout.reserved(layout.index(target.slot))&&actual.bottleMl!=null&&actual.bottleMl<=750)
+                    throw new IllegalArgumentException("Reihe L ist für Grossflaschen reserviert.");
+            }
+        }
+        List<Long> targetIds=shared?binBottleIds(target.cellar,target.rack,target.slot,stock):java.util.Collections.emptyList();
+        return new SelectedMove(target,selected,targetIds);
+    }
     /** Canonicalize configured aliases, check occupation and leave the original bottle untouched. */
     static Destination destination(long id,String cellar,String rack,String slot,boolean shared,List<RackLayout> layouts,List<Bottle> stock){
         Bottle tmp=new Bottle();tmp.name="Lagerort";tmp.cellar=cellar;tmp.rack=rack;tmp.slot=slot;tmp.sharedSlot=shared;tmp.validate();
