@@ -150,3 +150,9 @@ die Datenbankmigration 7 → 8 erstellt nur eine neue Tabelle.
 - Keller-Auswahl in Erfassung, Bearbeiten, Umlagern und Regalkonfiguration: vorhandene Keller auswählen oder ausdrücklich einen neuen erfassen.
 - Offline-Vorschläge für Stammdaten, Rebsorten (auch Cuvées), Länder/Regionen, Regale und Plätze.
 - Rebsortenkatalog mit Synonymen und vorsichtigen Tippfehlervorschlägen. Suche, Filter und Statistik behandeln Synonyme gleich. Bestehende Rohdaten bleiben unverändert; Korrekturen werden erst bestätigt.
+
+### 0.28-alpha – Bedienabläufe und lokales Gedächtnis
+
+- Zentraler Erfassungszugang, kompaktere Eingabe, Scan nach Kamera/Fotoauswahl mit bewusstem Foto-ohne-Scan-Modus. Offline-OCR bzw. bereits eingerichtete KI; kein neues kostenpflichtiges Modell.
+- Lokales Gedächtnis aus gespeicherten Weinidentitäten. Kontextuelle Vorschläge und bestätigte Ergänzungen in leere Felder; bei widersprüchlichen Daten keine automatische Übernahme. Jahrgang, Preis, Menge oder Lagerplatz werden nicht aus anderen Flaschen abgeleitet.
+- Alle konfigurierten und bestandsbasierten Regale sind unabhängig vom Kellerfilter sichtbar; Konfiguration direkt vom Regal aus erreichbar. Bestehende Regal- und Flaschendaten unverändert.

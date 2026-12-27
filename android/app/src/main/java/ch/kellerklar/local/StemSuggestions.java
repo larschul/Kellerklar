@@ -19,9 +19,12 @@ final class StemSuggestions {
         return new ArrayList<>(out.values());
     }
     static List<String> of(List<Bottle> bottles,Function<Bottle,String> field){
-        ArrayList<String> out=new ArrayList<>();
-        for(Bottle b:bottles)out.add(field.apply(b));
-        return unique(out);
+        Map<String,String> labels=new TreeMap<>();Map<String,Integer> counts=new HashMap<>();
+        for(Bottle b:bottles){if(b.isPendingLabel())continue;String value=field.apply(b);
+            if(value==null||value.trim().isEmpty())continue;String v=value.trim(),k=key(v);
+            labels.putIfAbsent(k,v);counts.put(k,counts.getOrDefault(k,0)+1);}
+        List<String> keys=new ArrayList<>(labels.keySet());keys.sort(Comparator.<String>comparingInt(k->-counts.get(k)).thenComparing(k->k));
+        List<String> out=new ArrayList<>();for(String k:keys)out.add(labels.get(k));return out;
     }
     static List<String> grapes(List<Bottle> bottles){
         ArrayList<String> out=new ArrayList<>();
