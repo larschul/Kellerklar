@@ -33,6 +33,21 @@ public final class Bottle {
             default:return "";
         }
     }
+    /** Clean automatic label text without changing manual entries or established mixed-case names. */
+    static String autofillTitle(String raw) {
+        if(raw==null||raw.isEmpty())return "";
+        Matcher m=Pattern.compile("\\p{L}[\\p{L}\\p{M}]*").matcher(raw);
+        StringBuffer out=new StringBuffer();
+        while(m.find()){
+            String word=m.group();
+            String upper=word.toUpperCase(Locale.ROOT),lower=word.toLowerCase(Locale.ROOT);
+            if(word.equals(upper)||word.equals(lower))word=lower;
+            int first=word.offsetByCodePoints(0,1);
+            String formatted=word.substring(0,first).toUpperCase(Locale.ROOT)+word.substring(first);
+            m.appendReplacement(out,Matcher.quoteReplacement(formatted));
+        }
+        m.appendTail(out);return out.toString();
+    }
     public Integer vintage, drinkFrom, drinkUntil, peakFrom, peakUntil;
     public Long priceCents, marketLowCents, marketValueCents;
     public Integer bottleMl;

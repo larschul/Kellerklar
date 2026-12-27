@@ -3,6 +3,10 @@ import org.junit.Test;
 import org.json.*;
 import static org.junit.Assert.*;
 public class WineLabelProposalTest {
+    @Test public void labelTitleCase() {
+        WineLabelProposal p=new WineLabelProposal(new String[]{"FACE TO FACE","WEINGUT HEIDEGG","2023","USA","NAPA VALLEY","PINOT NOIR, MERLOT","ROTWEIN","750"},"Source","");
+        assertArrayEquals(new String[]{"Face To Face","Weingut Heidegg","2023","USA","Napa Valley","Pinot Noir, Merlot","Rotwein","750"},p.fields);
+    }
     @Test public void chatGptImportAndUnknowns() throws Exception {
         JSONObject row=new JSONObject().put("format","kellerklar-label-v1").put("name","Barolo").put("producer","Example")
             .put("vintage",2020).put("bottleMl",750).put("country","Italien").put("grapes",JSONObject.NULL);

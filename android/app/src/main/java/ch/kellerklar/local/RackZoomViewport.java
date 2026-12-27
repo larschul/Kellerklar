@@ -13,7 +13,7 @@ import android.widget.ScrollView;
 /** A real scrollable, zoomable layout, including transformed hit targets.
  * A pinch cancels the child press so no bottle can be accidentally selected. */
 final class RackZoomViewport extends FrameLayout {
-    static final float MIN=.75f, MAX=3.5f;
+    static final float MIN=.25f, MAX=3.5f;
     static final class Position {
         final float zoom;
         final int x,y;
@@ -47,6 +47,12 @@ final class RackZoomViewport extends FrameLayout {
     }
     void setZoomListener(ZoomListener listener){this.listener=listener;listener.changed(zoom);}
     void step(float multiplier){zoomAt(zoom*multiplier,getWidth()/2f,getHeight()/2f);}
+    void fit(){
+        int w=scaled.content.getMeasuredWidth(),h=scaled.content.getMeasuredHeight();
+        if(w<=0||h<=0||getWidth()<=0||getHeight()<=0)return;
+        zoom=clamp(Math.min(getWidth()/(float)w,getHeight()/(float)h));
+        pendingX=0;pendingY=0;scaled.requestLayout();applyScrollLater();notifyZoom();
+    }
     void reset(){zoom=1f;pendingX=0;pendingY=0;scaled.requestLayout();applyScrollLater();notifyZoom();}
     Position position(){return new Position(zoom,pendingX>=0?pendingX:horizontal.getScrollX(),pendingY>=0?pendingY:vertical.getScrollY());}
     void restore(Position p){

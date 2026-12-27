@@ -12,7 +12,9 @@ final class WineLabelProposal {
         this(fields,source,uncertainty,"","");
     }
     WineLabelProposal(String[] fields,String source,String uncertainty,String drinkFrom,String drinkUntil){
-        this.fields=fields.clone();this.fields[6]=Bottle.wineTypeSuggestion(this.fields[6]);this.source=source;this.uncertainty=uncertainty;this.drinkFrom=drinkFrom;this.drinkUntil=drinkUntil;
+        this.fields=fields.clone();
+        for(int i:new int[]{0,1,3,4,5})this.fields[i]=i==3&&"USA".equalsIgnoreCase(this.fields[i])?"USA":Bottle.autofillTitle(this.fields[i]);
+        this.fields[6]=Bottle.wineTypeSuggestion(this.fields[6]);this.source=source;this.uncertainty=uncertainty;this.drinkFrom=drinkFrom;this.drinkUntil=drinkUntil;
     }
     static String prompt(){
         return "Analysiere das Foto eines Weinetiketts für Kellerklar. Lies Weinname/Cuvée, Produzent, Jahrgang, Flaschengrösse, Land, Region, Rebsorten und Weintyp. "

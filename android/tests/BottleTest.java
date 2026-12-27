@@ -8,6 +8,10 @@ public final class BottleTest {
         throw new AssertionError("Expected rejection");
     }
     public static void main(String[] args) {
+        check(Bottle.autofillTitle("CHÂTEAU MOUTON ROTHSCHILD").equals("Château Mouton Rothschild"));
+        check(Bottle.autofillTitle("RIESLING-SYLVANER, PINOT NOIR 2022").equals("Riesling-Sylvaner, Pinot Noir 2022"));
+        check(Bottle.autofillTitle("d’Arenberg McLaren").equals("D’Arenberg McLaren"));
+        check(Bottle.autofillTitle("").isEmpty());
         check(Bottle.WINE_TYPES.length==6);
         check(Bottle.wineTypeSuggestion("White Wine").equals("Weisswein"));
         check(Bottle.wineTypeSuggestion("Süßwein").equals("Süsswein"));
