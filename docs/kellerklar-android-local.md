@@ -131,3 +131,16 @@ The Android module is licensed under the repository's AGPL-3.0 license. It uses 
 - In the rack overview choose “Grossfach / Lagerbereich befüllen” → “Bereits erfasste Flaschen hinzufügen”; give the destination cellar, rack and compartment. In an existing shared compartment use the same action directly. Search the entire active inventory, including unplaced bottles. Select quantities from several wine/location groups; identical unplaced bottles are grouped.
 - Tap an empty individual position and choose “Bereits erfasste Flasche hinzufügen” to assign exactly one bottle; the fast new-intake action remains available. Reserved large-bottle slots reject known standard-sized bottles.
 - Preview the destination and any merge count; atomically move existing physical IDs and update only their location and shared/single classification. Stale source snapshots, duplicates, archived bottles and occupied single positions are rejected; no new bottles or data migration.
+
+
+### 0.26 Alpha – gemeinsames physisches Grossregal
+
+Unter **Regale → Neues Regal einrichten → Gemeinsames Grossregal** ein Raster
+mit Reihen/Spalten, Nummerierungsrichtung und bestehender Anfangsnummer
+konfigurieren. Die vorhandenen logischen Grossregalbereiche (auch aus
+verschiedenen Kellern) auswählen. Die Vorschau zeigt erkannte, abweichende
+und mehrfach zugeordnete Fächer. Es handelt sich um eine zusätzliche Ansicht,
+nicht um eine Änderung der Lagerorte. Leere Fächer sind auswählbar,
+belegte Fächer zeigen den Inhalt und die Kellerfarbe; Zoomen ist möglich.
+Die gemeinsamen Ansichten werden ab Backupformat 9 mitgesichert;
+die Datenbankmigration 7 → 8 erstellt nur eine neue Tabelle.

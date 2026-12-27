@@ -67,7 +67,7 @@ public final class MainActivity extends Activity {
     private static final int PAGE_SIZE=36;
     private int visibleLimit=PAGE_SIZE;
     private boolean statistics=false;
-    private String returnRackCellar,returnRackName;
+    private String returnRackCellar,returnRackName,returnPhysicalRackName;
     private RackZoomViewport.Position returnRackPosition;
     private boolean returnRackCompact;
     private Runnable pendingSearch;
@@ -127,7 +127,7 @@ public final class MainActivity extends Activity {
         if(state!=null) {
             serialCapture=state.getBoolean("serialCapture");
             statistics=state.getBoolean("statistics");
-            returnRackCellar=state.getString("returnRackCellar");returnRackName=state.getString("returnRackName");
+            returnPhysicalRackName=state.getString("returnPhysicalRackName");returnRackCellar=state.getString("returnRackCellar");returnRackName=state.getString("returnRackName");
             history=state.getBoolean("history");dashboard=state.getBoolean("dashboard",!history);dashboardRack=state.getString("dashboardRack"); query=state.getString("query","");selectedCellar=state.getString("selectedCellar");
             String[] saved=state.getStringArray("filters");
             if(saved!=null&&saved.length==filters.length)filters=saved;
@@ -159,7 +159,7 @@ public final class MainActivity extends Activity {
         out.putBoolean("history",history);out.putBoolean("dashboard",dashboard);out.putString("dashboardRack",dashboardRack); out.putString("query",query);out.putString("selectedCellar",selectedCellar);
         out.putStringArray("filters",filters); out.putInt("maturityFilter",maturityFilter); out.putInt("sortOrder",sortOrder);
         out.putBoolean("editing",editing);out.putBoolean("serialCapture",serialCapture);
-        out.putBoolean("statistics",statistics);out.putString("returnRackCellar",returnRackCellar);out.putString("returnRackName",returnRackName);
+        out.putBoolean("statistics",statistics);out.putString("returnPhysicalRackName",returnPhysicalRackName);out.putString("returnRackCellar",returnRackCellar);out.putString("returnRackName",returnRackName);
         if(editing&&currentBottle!=null){
             out.putLong("bottleId",currentBottle.id);
             ArrayList<String> values=new ArrayList<>();
@@ -307,7 +307,7 @@ public final class MainActivity extends Activity {
     }
     private void home() {
         serialCapture=false;serialButton=null;serialPlace=null;serialCellar=null;serialRack=null;serialSlot=null;
-        returnRackCellar=null;returnRackName=null;returnRackPosition=null;
+        returnPhysicalRackName=null;returnRackCellar=null;returnRackName=null;returnRackPosition=null;
         scanToken++;scanFields=null;scanDrinkFrom=null;scanDrinkUntil=null;sharedBox=null;extraVintageContainer=null;extraVintages.clear();editing=false;currentBottle=null;pendingPicture=null;draftFields.clear();draftPhoto().delete();cameraFile().delete();scanPhotoFile().delete();sharePhotoFile().delete();lastScanQuery="";scanSource=null;
         base();bottles=db.list();search=null;filterButton=null;
         LinearLayout header=horizontal();header.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -654,6 +654,10 @@ public final class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this);LinearLayout list=vertical();list.setPadding(dp(18),dp(8),dp(18),dp(18));scroll.addView(list);
         AlertDialog picker=new AlertDialog.Builder(this).setTitle("Regale & Lagerbereiche").setView(scroll).setNegativeButton("Schliessen",null).create();
         int entries=0;
+        for(PhysicalRack view:db.physicalRacks())if(view.includesCellar(selectedCellar)){
+            PhysicalRack.Projection projection=view.project(stock);
+            rackPickerRow(list,picker,view.name,"Gemeinsames Grossregal · "+projection.bottleCount+" Fl. · "+projection.occupied+" / "+(view.rows*view.cols)+" Fächer",projection.occupied,view.rows*view.cols,()->physicalView(view,null));entries++;
+        }
         for(RackLayout r:layouts)if(selectedCellar==null||Bottle.matchesValue(r.cellar,selectedCellar)){
             int n=0;for(Bottle b:r.occupied(stock))if(b!=null)n++;
             rackPickerRow(list,picker,r.rack,r.cellar+" · "+n+" / "+(r.rows*r.cols)+" Plätze belegt",n,r.rows*r.cols,()->rackView(r));entries++;
@@ -664,12 +668,181 @@ public final class MainActivity extends Activity {
         if(entries==0){list.addView(label("Noch keine Regale eingerichtet.",15,MUTED,false));gap(list,12);}
         addButton(list,"＋ Neues Regal einrichten",true,()->{
             picker.dismiss();
-            new AlertDialog.Builder(this).setTitle("Regaltyp").setItems(new String[]{"Regalwand A–L / 01–24 (288 Plätze)","Einzelregal / Modul","Sechs identische Module A–F"},(d,i)->rackConfig(null,i==2,i==0)).setNegativeButton("Abbrechen",(d,i)->rackMenu()).show();
+            new AlertDialog.Builder(this).setTitle("Regaltyp").setItems(new String[]{"Gemeinsames Grossregal (mehrere Keller)","Regalwand A–L / 01–24 (288 Plätze)","Einzelregal / Modul","Sechs identische Module A–F"},(d,i)->{if(i==0)physicalConfig(null);else rackConfig(null,i==3,i==1);}).setNegativeButton("Abbrechen",(d,i)->rackMenu()).show();
         });
         addButton(list,"Grossfach / Lagerbereich befüllen",false,()->{
             picker.dismiss();chooseGrossIntake(selectedCellar==null?cellarNames().first():selectedCellar,"","");
         });
         picker.show();
+    }
+    private static final int[] PHYSICAL_COLORS={0xff613344,0xff376c60,0xff496387,0xff986626,0xff61548b,0xff465e4b};
+    private int physicalColor(PhysicalRack view,String cellar){
+        TreeSet<String> names=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for(PhysicalRack.Link l:view.links)names.add(l.cellar);
+        int i=0;for(String name:names){if(Bottle.matchesValue(name,cellar))return PHYSICAL_COLORS[i%PHYSICAL_COLORS.length];i++;}
+        return WINE;
+    }
+    private void physicalConfig(PhysicalRack existing){
+        List<Bottle> stock=db.list();
+        ScrollView scroll=new ScrollView(this);LinearLayout body=vertical();body.setPadding(dp(20),dp(12),dp(20),dp(16));scroll.addView(body);
+        EditText name=proposal(body,"Name des Gestells",existing==null?"Grossregal":existing.name);
+        EditText rows=proposal(body,"Reihen (von oben nach unten)",existing==null?"":String.valueOf(existing.rows));rows.setInputType(InputType.TYPE_CLASS_NUMBER);
+        EditText cols=proposal(body,"Spalten (von links nach rechts)",existing==null?"":String.valueOf(existing.cols));cols.setInputType(InputType.TYPE_CLASS_NUMBER);
+        Spinner mode=spinner(body,"Fachnummerierung",Arrays.asList("1, 2, 3 … zeilenweise","1, 2, 3 … spaltenweise","A01, A02 … Buchstaben pro Reihe"),existing==null?0:existing.mode);
+        EditText first=proposal(body,"Erste Fachnummer (bei A01 ohne Bedeutung)",existing==null?"1":String.valueOf(existing.first));first.setInputType(InputType.TYPE_CLASS_NUMBER);
+        gap(body,8);body.addView(label("Lagerbereiche verbinden",18,INK,true));
+        body.addView(label("Wähle die bereits erfassten Grossregale aus beiden Kellern. Die Weine bleiben in ihren bisherigen Kellern und Fächern.",13,MUTED,false));gap(body,6);
+        List<PhysicalRack.Link> links=new ArrayList<>();List<CheckBox> checks=new ArrayList<>();
+        LinearLayout choices=vertical();body.addView(choices);
+        for(StorageAreas.Area area:StorageAreas.unconfigured(stock,db.racks(),null)){
+            boolean shared=false;for(StorageAreas.Bin bin:area.bins)if(bin.shared)shared=true;
+            if(shared&&!area.rack.isEmpty())physicalLinkChoice(choices,links,checks,new PhysicalRack.Link(area.cellar,area.rack),existing!=null&&existing.link(area.cellar,area.rack)!=null);
+        }
+        if(existing!=null)for(PhysicalRack.Link l:existing.links)physicalLinkChoice(choices,links,checks,l,true);
+        addButton(body,"＋ Weiteren Lagerbereich verbinden",false,()->{
+            LinearLayout form=vertical();form.setPadding(dp(20),dp(8),dp(20),dp(12));
+            Spinner cellar=spinner(form,"Keller",new ArrayList<>(cellarNames()),0);
+            EditText rack=proposal(form,"Vorhandener oder neuer Grossregalname","");
+            AlertDialog add=new AlertDialog.Builder(this).setTitle("Lagerbereich").setView(form).setNegativeButton("Abbrechen",null).setPositiveButton("Verbinden",null).create();
+            add.setOnShowListener(d->add.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                try{
+                    String c=cellar.getSelectedItem().toString(),r=val(rack);
+                    if(findRack(c,r)!=null)throw new IllegalArgumentException("Dieses Regal ist ein Einzelplatzregal.");
+                    physicalLinkChoice(choices,links,checks,new PhysicalRack.Link(c,r),true);add.dismiss();
+                }catch(Exception e){rack.setError(e.getMessage());}
+            }));add.show();
+        });
+        final AlertDialog[] editorRef=new AlertDialog[1];
+        if(existing!=null){gap(body,6);addButton(body,"Gemeinsame Ansicht entfernen",false,()->new AlertDialog.Builder(this).setTitle("Ansicht entfernen?")
+            .setMessage("Nur das gemeinsame Raster wird entfernt. Alle Keller, Regale, Fachnummern und Weine bleiben erhalten.")
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Entfernen",(d,w)->{
+                db.deletePhysicalRack(existing.name);if(editorRef[0]!=null)editorRef[0].dismiss();rackMenu();Toast.makeText(this,"Ansicht entfernt",Toast.LENGTH_SHORT).show();
+            }).show());}
+        AlertDialog editor=new AlertDialog.Builder(this).setTitle(existing==null?"Gemeinsames Grossregal":"Grossregal konfigurieren").setView(scroll)
+            .setNegativeButton("Zurück",(d,w)->{if(existing==null)rackMenu();else if(db.physicalRacks().stream().anyMatch(r->Bottle.matchesValue(r.name,existing.name)))physicalView(existing,null);else rackMenu();})
+            .setPositiveButton("Vorschau",null).create();editorRef[0]=editor;
+        editor.setOnShowListener(d->editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            try{
+                List<PhysicalRack.Link> selected=new ArrayList<>();for(int i=0;i<links.size();i++)if(checks.get(i).isChecked())selected.add(links.get(i));
+                PhysicalRack view=new PhysicalRack(val(name),Integer.parseInt(val(rows)),Integer.parseInt(val(cols)),mode.getSelectedItemPosition(),mode.getSelectedItemPosition()==PhysicalRack.LETTER_ROW?1:Integer.parseInt(val(first)),selected);
+                PhysicalRack.Projection projection=view.project(db.list());
+                String message=projection.occupied+" von "+(view.rows*view.cols)+" Fächern erkannt · "+projection.bottleCount+" Flaschen.";
+                if(projection.outsideCount>0)message+="\n\n"+projection.outsideCount+" Flaschen passen nicht zur Nummerierung. Sie bleiben erhalten und können unter «Nicht im Raster» angezeigt werden.";
+                if(projection.collisions>0)message+="\n\n"+projection.collisions+" Fachnummern sind mehrfach zugeordnet. Diese werden ausdrücklich markiert.";
+                new AlertDialog.Builder(this).setTitle("Zuordnung prüfen").setMessage(message).setNegativeButton("Anpassen",null)
+                    .setPositiveButton("Speichern",(confirm,w)->{
+                        try{db.savePhysicalRack(view,existing==null?null:existing.name);editor.dismiss();physicalView(view,null);}
+                        catch(Exception e){error(e.getMessage());}
+                    }).show();
+            }catch(NumberFormatException e){error("Bitte Reihen, Spalten und erste Fachnummer als ganze Zahlen eingeben.");}
+            catch(Exception e){error(e.getMessage());}
+        }));editor.show();
+    }
+    private void physicalLinkChoice(LinearLayout choices,List<PhysicalRack.Link> links,List<CheckBox> checks,PhysicalRack.Link link,boolean checked){
+        for(int i=0;i<links.size();i++)if(links.get(i).matches(link.cellar,link.rack)){if(checked)checks.get(i).setChecked(true);return;}
+        CheckBox check=new CheckBox(this);check.setText(link.label());check.setTextColor(INK);check.setChecked(checked);choices.addView(check);
+        links.add(link);checks.add(check);
+    }
+    private void physicalView(PhysicalRack view,RackZoomViewport.Position position){
+        List<Bottle> stock=db.list();PhysicalRack.Projection projection=view.project(stock);
+        LinearLayout panel=vertical();panel.setBackgroundColor(BG);panel.setPadding(dp(14),dp(10),dp(14),dp(12));
+        AlertDialog dialog=new AlertDialog.Builder(this).setView(panel).create();
+        LinearLayout top=horizontal();top.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        top.addView(button("‹ Regale",false,()->{dialog.dismiss();rackMenu();}),new LinearLayout.LayoutParams(-2,dp(44)));
+        top.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+        top.addView(button("Konfigurieren",false,()->{dialog.dismiss();physicalConfig(view);}),new LinearLayout.LayoutParams(-2,dp(44)));
+        top.addView(button("×",false,dialog::dismiss),new LinearLayout.LayoutParams(dp(44),dp(44)));panel.addView(top);gap(panel,9);
+        panel.addView(label(view.name,25,INK,true));gap(panel,4);
+        panel.addView(label(projection.bottleCount+" Flaschen · "+projection.occupied+" / "+(view.rows*view.cols)+" Fächer belegt",14,MUTED,false));gap(panel,8);
+        progressBar(panel,projection.occupied,view.rows*view.cols,WINE,5);gap(panel,6);
+        TreeSet<String> names=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);for(PhysicalRack.Link link:view.links)names.add(link.cellar);
+        LinearLayout legend=vertical();
+        int shown=0;for(String cellar:names){
+            if(shown++>=4)break;
+            int count=0;for(Bottle b:stock)if(!b.consumed&&view.link(b.cellar,b.rack)!=null&&Bottle.matchesValue(cellar,b.cellar))count++;
+            legendLine(legend,cellar,count+" Fl.",physicalColor(view,cellar),null);
+        }
+        if(names.size()>4)legend.addView(label("Weitere "+(names.size()-4)+" Keller im Raster bezeichnet",12,MUTED,false));
+        panel.addView(legend);
+        if(projection.outsideCount>0||projection.collisions>0){
+            TextView warning=label((projection.outsideCount>0?projection.outsideCount+" Fl. nicht im Raster  ·  ":"")+(projection.collisions>0?projection.collisions+" doppelte Fachnummern":"Details anzeigen"),13,URGENT,true);
+            warning.setPadding(dp(4),dp(7),dp(4),dp(7));panel.addView(warning);
+            warning.setOnClickListener(v->{if(projection.outsideCount>0)physicalOutside(view,projection,dialog);else error("Mehrfach zugeordnete Fächer sind rot markiert. Tippe auf das Fach, um die einzelnen Lagerorte einzusehen.");});
+        }
+        gap(panel,6);
+        LinearLayout grid=vertical();grid.setPadding(dp(5),dp(5),dp(5),dp(5));grid.setBackground(rounded(RACK_INK,10));
+        RackZoomViewport viewport=new RackZoomViewport(this,grid);viewport.setBackground(surface(WHITE,12,LINE));
+        panel.addView(viewport,new LinearLayout.LayoutParams(-1,0,1));
+        Runnable refresh=()->{RackZoomViewport.Position old=viewport.position();dialog.dismiss();physicalView(view,old);};
+        for(int row=0;row<view.rows;row++){
+            LinearLayout line=horizontal();grid.addView(line);
+            for(int col=0;col<view.cols;col++){
+                final int pos=row*view.cols+col;List<PhysicalRack.Bin> bins=projection.cells.get(pos);
+                boolean empty=bins.isEmpty(),conflict=bins.size()>1;
+                int hue=empty?SOFT:conflict?URGENT:physicalColor(view,bins.get(0).link.cellar),fg=empty?INK:WHITE;
+                LinearLayout cell=vertical();cell.setPadding(dp(7),dp(7),dp(7),dp(7));cell.setGravity(android.view.Gravity.CENTER);
+                cell.setBackground(ripple(hue,7,RACK_INK));
+                cell.addView(label(view.label(pos),12,fg,true));gap(cell,3);
+                int count=0;for(PhysicalRack.Bin bin:bins)count+=bin.bottles.size();
+                TextView quantity=label(empty?"+":Integer.toString(count),empty?28:24,fg,true);quantity.setGravity(android.view.Gravity.CENTER);cell.addView(quantity);
+                TextView detail=label(empty?"Frei":conflict?"Zuordnung prüfen":bins.get(0).link.cellar,11,fg,false);
+                detail.setGravity(android.view.Gravity.CENTER);detail.setMaxLines(2);detail.setEllipsize(android.text.TextUtils.TruncateAt.END);cell.addView(detail);
+                LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(dp(112),dp(96));size.setMargins(dp(3),dp(3),dp(3),dp(3));line.addView(cell,size);
+                cell.setFocusable(true);cell.setContentDescription(view.label(pos)+", "+(empty?"frei":count+" Flaschen")+(conflict?", mehrere Zuordnungen":""));
+                cell.setOnClickListener(v->{
+                    if(empty)physicalEmpty(view,pos,dialog,refresh);
+                    else if(conflict){String[] labels=new String[bins.size()];for(int j=0;j<bins.size();j++){PhysicalRack.Bin bin=bins.get(j);labels[j]=bin.link.label()+" / "+bin.slot+" · "+bin.bottles.size()+" Fl.";}
+                        new AlertDialog.Builder(this).setTitle("Mehrere Zuordnungen · "+view.label(pos)).setItems(labels,(d,j)->physicalBin(view,bins.get(j),dialog,refresh)).setNegativeButton("Zurück",null).show();
+                    }else physicalBin(view,bins.get(0),dialog,refresh);
+                });
+            }
+        }
+        gap(panel,7);LinearLayout bottom=horizontal();bottom.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        bottom.addView(label("Fach antippen",13,MUTED,true),new LinearLayout.LayoutParams(0,-2,1));
+        bottom.addView(button("−",false,()->viewport.step(1f/1.35f)),new LinearLayout.LayoutParams(dp(40),dp(44)));
+        bottom.addView(button("Einpassen",false,viewport::fit),new LinearLayout.LayoutParams(dp(102),dp(44)));
+        bottom.addView(button("+",false,()->viewport.step(1.35f)),new LinearLayout.LayoutParams(dp(40),dp(44)));panel.addView(bottom);
+        dialog.show();dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));dialog.getWindow().setLayout(-1,-1);
+        if(position!=null)viewport.restore(position);else viewport.post(viewport::fit);
+    }
+    private void physicalOutside(PhysicalRack view,PhysicalRack.Projection projection,AlertDialog parent){
+        String[] labels=new String[projection.outside.size()];for(int i=0;i<labels.length;i++){PhysicalRack.Bin b=projection.outside.get(i);labels[i]=b.link.label()+" / "+b.slot+" · "+b.bottles.size()+" Fl.";}
+        new AlertDialog.Builder(this).setTitle("Nicht im Raster").setItems(labels,(d,i)->{
+            PhysicalRack.Bin b=projection.outside.get(i);parent.dismiss();showLocationStock(b.link.cellar,b.link.rack,b.slot);
+        }).setNegativeButton("Zurück",null).show();
+    }
+    private void physicalEmpty(PhysicalRack view,int pos,AlertDialog parent,Runnable refresh){
+        String[] labels=new String[view.links.size()];for(int i=0;i<labels.length;i++)labels[i]=view.links.get(i).label();
+        new AlertDialog.Builder(this).setTitle(view.label(pos)+" · Keller wählen").setItems(labels,(d,i)->{
+            PhysicalRack.Link link=view.links.get(i);String slot=view.suggestedSlot(link,pos,db.list());
+            physicalBin(view,new PhysicalRack.Bin(link,slot,true),parent,refresh);
+        }).setNegativeButton("Zurück",null).show();
+    }
+    private void physicalBin(PhysicalRack view,PhysicalRack.Bin bin,AlertDialog parent,Runnable refresh){
+        ScrollView scroll=new ScrollView(this);LinearLayout body=vertical();body.setPadding(dp(20),dp(8),dp(20),dp(14));scroll.addView(body);
+        body.addView(label(bin.link.label(),14,physicalColor(view,bin.link.cellar),true));gap(body,6);
+        body.addView(label(bin.bottles.size()+" Flaschen",22,INK,true));gap(body,10);
+        LinkedHashMap<List<Object>,List<Bottle>> groups=new LinkedHashMap<>();
+        for(Bottle b:bin.bottles)groups.computeIfAbsent(StorageAreas.selectionGroupKey(b),k->new ArrayList<>()).add(b);
+        for(List<Bottle> group:groups.values()){
+            Bottle b=group.get(0);LinearLayout line=vertical();line.setPadding(dp(12),dp(10),dp(12),dp(10));line.setBackground(surface(WHITE,9,LINE));
+            line.addView(label(group.size()+" × "+b.name+(b.vintage==null?"":" "+b.vintage),15,INK,true));
+            if(!b.producer.isEmpty())line.addView(label(b.producer,12,MUTED,false));body.addView(line);gap(body,5);
+        }
+        if(groups.isEmpty())body.addView(label("Dieses Fach ist frei.",14,MUTED,false));
+        gap(body,8);
+        AlertDialog details=new AlertDialog.Builder(this).setTitle(bin.slot).setView(scroll).setNegativeButton("Zurück",null).create();
+        if(!bin.bottles.isEmpty())addButton(body,"Bestand anzeigen",true,()->{details.dismiss();parent.dismiss();showLocationStock(bin.link.cellar,bin.link.rack,bin.slot);});
+        addButton(body,"Bereits erfasste Flaschen hinzufügen",bin.bottles.isEmpty(),()->{
+            details.dismiss();selectExistingForTarget(bin.link.cellar,bin.link.rack,bin.slot,true,refresh);
+        });
+        addButton(body,"Neue Flaschen erfassen",false,()->{
+            details.dismiss();parent.dismiss();Bottle b=new Bottle();b.cellar=bin.link.cellar;b.rack=bin.link.rack;b.slot=bin.slot;b.sharedSlot=true;returnPhysicalRackName=view.name;form(b);
+        });
+        if(!bin.bottles.isEmpty())addButton(body,"Alle Flaschen verschieben",false,()->{
+            details.dismiss();parent.dismiss();moveBinDialog(bin.link.cellar,bin.link.rack,bin.slot);
+        });
+        details.show();
     }
     private void showLocationStock(String cellar,String rack,String slot){
         selectedCellar=cellar;dashboard=false;history=false;statistics=false;dashboardRack=null;query="";
@@ -1164,8 +1337,9 @@ public final class MainActivity extends Activity {
         returnRackCellar=rack.cellar;returnRackName=rack.rack;form(b);
     }
     private void finishForm(){
-        String cellar=returnRackCellar,rack=returnRackName;RackZoomViewport.Position savedPosition=returnRackPosition;boolean savedCompact=returnRackCompact;
+        String physical=returnPhysicalRackName,cellar=returnRackCellar,rack=returnRackName;RackZoomViewport.Position savedPosition=returnRackPosition;boolean savedCompact=returnRackCompact;
         home();
+        if(physical!=null){for(PhysicalRack view:db.physicalRacks())if(Bottle.matchesValue(view.name,physical)){physicalView(view,null);return;}}
         if(cellar!=null&&rack!=null){RackLayout layout=findRack(cellar,rack);if(layout!=null){if(savedPosition==null)rackView(layout);else rackView(layout,savedCompact,savedPosition,false,-1);}else areaView(cellar,rack);}
         else if(!dashboard&&currentScroll!=null){
             if(inventoryLimit>visibleLimit){visibleLimit=inventoryLimit;showResults();}

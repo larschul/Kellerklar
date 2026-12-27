@@ -68,6 +68,31 @@ public final class BottleTest {
         check(StorageAreas.destination(75,"Privatkeller","Wand","A-01",false,sampleLayouts,sampleStock).slot.equals("A-01"));
         check(stored.rack.equals("Kartons")&&grid.slot.equals("A01")); // preview must never change source
 
+        // A shared physical gross rack is a projection only: no change to logical cellar or slot.
+        java.util.List<PhysicalRack.Link> sharedLinks=java.util.Arrays.asList(
+            new PhysicalRack.Link("Privatkeller","Kartons"),new PhysicalRack.Link("Jahrgangskeller","Kartons"));
+        PhysicalRack gross=new PhysicalRack("Grossregal",2,3,PhysicalRack.ROW_MAJOR,1,sharedLinks);
+        Bottle vintageBin=other.additionalVintage(2025);vintageBin.slot="05";vintageBin.id=81;
+        Bottle outside=stored.additionalVintage(2024);outside.slot="Fach 9";outside.id=82;
+        java.util.List<Bottle> grossStock=java.util.Arrays.asList(stored,stored2,archived,vintageBin,grid,noPlace,outside);
+        PhysicalRack.Projection projection=gross.project(grossStock);
+        check(projection.bottleCount==4&&projection.occupied==2&&projection.outsideCount==1&&projection.collisions==0);
+        check(projection.cells.get(1).size()==1&&projection.cells.get(1).get(0).bottles.size()==2);
+        check(projection.cells.get(4).get(0).link.cellar.equals("Jahrgangskeller")&&projection.cells.get(0).isEmpty());
+        check(gross.suggestedSlot(sharedLinks.get(1),2,grossStock).equals("03"));
+        check(gross.suggestedSlot(sharedLinks.get(0),3,grossStock).equals("Fach 4"));
+        check(gross.includesCellar("jahrgangskeller")&&!gross.includesCellar("Sonstige"));
+        vintageBin.slot="02";projection=gross.project(grossStock);
+        check(projection.collisions==1&&projection.cells.get(1).size()==2&&projection.bottleCount==4);
+        check(stored.cellar.equals("Privatkeller")&&stored.slot.equals("Fach 2")&&vintageBin.cellar.equals("Jahrgangskeller"));
+        PhysicalRack columnRack=new PhysicalRack("Columns",2,3,PhysicalRack.COLUMN_MAJOR,10,sharedLinks);
+        check(columnRack.index("Fach 11")==3&&columnRack.index("12")==1&&columnRack.label(3).equals("Fach 11"));
+        PhysicalRack letterRack=new PhysicalRack("Letters",2,3,PhysicalRack.LETTER_ROW,1,sharedLinks);
+        check(letterRack.index("B03")==5&&letterRack.label(4).equals("B-02")&&letterRack.index("A04")==-1);
+        check(gross.index("Fach 0")==-1&&gross.index("Fach 7")==-1&&gross.index("unknown")==-1);
+        invalid(()->new PhysicalRack("Too large",30,30,0,1,sharedLinks));
+        invalid(()->new PhysicalRack("Duplicate",2,3,0,1,java.util.Arrays.asList(sharedLinks.get(0),sharedLinks.get(0))));
+
         // A compartment move includes different wine identities and vintages, but not its archive or neighbours.
         stored2.name="Other vintage and wine";
         StorageAreas.BinMove binMove=StorageAreas.planBinMove("privatkeller","kartons","FACH 2",

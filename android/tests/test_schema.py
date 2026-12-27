@@ -241,3 +241,23 @@ assert db.execute("SELECT slotKey,sharedSlot,photo FROM bottles WHERE id=?",(fir
 assert db.execute("SELECT slotKey,sharedSlot FROM bottles WHERE id=?",(second,)).fetchone()==("fach 1",1)
 assert db.execute("SELECT count(*) FROM bottles").fetchone()[0]==before
 print("SQLite: selected existing bottles can fill shared/single places without copying or losing records.")
+
+
+# Upgrading 0.25 adds only the physical-view table; existing logical records stay untouched.
+import json
+v7=sqlite3.connect(":memory:")
+for statement in creation:
+    if "physical_rack_views" not in statement:v7.execute(statement)
+first=add(v7,"Grossregal","Fach 2",shared=1,vintage=2021)
+second=add(v7,"Grossregal","Fach 5",shared=1,vintage=2018)
+v7.execute("UPDATE bottles SET cellar='Degustation',cellarKey='degustation',photo=? WHERE id=?",(b"label",first))
+v7.execute("UPDATE bottles SET cellar='Jahrgangslager',cellarKey='jahrgangslager' WHERE id=?",(second,))
+before=v7.execute("SELECT * FROM bottles ORDER BY id").fetchall()
+v7.execute(next(x for x in creation if "physical_rack_views" in x))
+links=json.dumps([{"cellar":"Degustation","rack":"Grossregal"},{"cellar":"Jahrgangslager","rack":"Grossregal"}])
+v7.execute("INSERT INTO physical_rack_views VALUES(?,?,?,?,?,?,?)",("Grossregal","grossregal",2,3,0,1,links))
+assert json.loads(v7.execute("SELECT links FROM physical_rack_views").fetchone()[0])[1]["cellar"]=="Jahrgangslager"
+assert v7.execute("SELECT * FROM bottles ORDER BY id").fetchall()==before
+v7.execute("DELETE FROM physical_rack_views WHERE nameKey='grossregal'")
+assert v7.execute("SELECT * FROM bottles ORDER BY id").fetchall()==before
+print("SQLite: v7→v8 physical rack configuration is independent and leaves both cellars intact.")
