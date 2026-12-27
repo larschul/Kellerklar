@@ -144,3 +144,9 @@ nicht um eine Änderung der Lagerorte. Leere Fächer sind auswählbar,
 belegte Fächer zeigen den Inhalt und die Kellerfarbe; Zoomen ist möglich.
 Die gemeinsamen Ansichten werden ab Backupformat 9 mitgesichert;
 die Datenbankmigration 7 → 8 erstellt nur eine neue Tabelle.
+
+### 0.27-alpha – Vorschläge und Rebsortensynonyme
+
+- Keller-Auswahl in Erfassung, Bearbeiten, Umlagern und Regalkonfiguration: vorhandene Keller auswählen oder ausdrücklich einen neuen erfassen.
+- Offline-Vorschläge für Stammdaten, Rebsorten (auch Cuvées), Länder/Regionen, Regale und Plätze.
+- Rebsortenkatalog mit Synonymen und vorsichtigen Tippfehlervorschlägen. Suche, Filter und Statistik behandeln Synonyme gleich. Bestehende Rohdaten bleiben unverändert; Korrekturen werden erst bestätigt.

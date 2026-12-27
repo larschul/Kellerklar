@@ -34,6 +34,7 @@ import java.util.Date;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Calendar;
 import java.util.List;
 import java.util.Arrays;
@@ -237,13 +238,15 @@ public final class MainActivity extends Activity {
     }
     private final class SuggestionAdapter extends ArrayAdapter<String>{
         private final List<String> all;
-        SuggestionAdapter(List<String> values){
+        private final boolean grapes;
+        SuggestionAdapter(List<String> values,boolean grapes){
             super(MainActivity.this,android.R.layout.simple_dropdown_item_1line,new ArrayList<>(values));
-            all=new ArrayList<>(values);
+            all=new ArrayList<>(values);this.grapes=grapes;
         }
         private final Filter filter=new Filter(){
             @Override protected FilterResults performFiltering(CharSequence constraint){
-                FilterResults result=new FilterResults();List<String> matches=StemSuggestions.matching(all,constraint==null?"":constraint.toString());
+                FilterResults result=new FilterResults();String q=constraint==null?"":constraint.toString();
+                List<String> matches=grapes?GrapeCatalog.suggestions(all,q):StemSuggestions.matching(all,q);
                 result.values=matches;result.count=matches.size();return result;
             }
             @SuppressWarnings("unchecked")
@@ -253,30 +256,115 @@ public final class MainActivity extends Activity {
         };
         @Override public Filter getFilter(){return filter;}
     }
-    private void setSuggestions(AutoCompleteTextView field,List<String> suggestions){
-        SuggestionAdapter adapter=new SuggestionAdapter(suggestions);
+    private void setSuggestions(AutoCompleteTextView field,List<String> suggestions){setSuggestions(field,suggestions,false);}
+    private void setSuggestions(AutoCompleteTextView field,List<String> suggestions,boolean grapes){
+        SuggestionAdapter adapter=new SuggestionAdapter(suggestions,grapes);
         field.setAdapter(adapter);field.setThreshold(1);
-        field.setOnClickListener(v->{
-            if(emptySuggestionToken(field)&&field.hasFocus()&&!suggestions.isEmpty()){
+        Runnable open=()->{
+            if(emptySuggestionToken(field)&&field.hasFocus()&&(grapes||!suggestions.isEmpty()))
                 adapter.getFilter().filter("",count->{if(field.hasFocus()&&emptySuggestionToken(field)&&count>0)field.showDropDown();});
-            }
-        });
+        };
+        field.setOnClickListener(v->open.run());
+        field.setOnFocusChangeListener((v,focused)->{if(focused)open.run();});
     }
     private boolean emptySuggestionToken(AutoCompleteTextView field){
         String text=field.getText().toString();
         if(!(field instanceof MultiAutoCompleteTextView))return text.trim().isEmpty();
         int end=field.getSelectionEnd();if(end<0)return false;
-        int start=text.lastIndexOf(',',Math.max(-1,end-1))+1;
+        int start=end;while(start>0&&!grapeSeparator(text.charAt(start-1)))start--;
         return text.substring(start,end).trim().isEmpty();
     }
     private AutoCompleteTextView suggestField(LinearLayout parent,String title,String value,int inputType,List<String> suggestions){
         AutoCompleteTextView field=mountField(parent,title,value,inputType,new AutoCompleteTextView(this));
         setSuggestions(field,suggestions);return field;
     }
+    private static boolean grapeSeparator(char c){return ",;/+&".indexOf(c)>=0;}
+    private static final MultiAutoCompleteTextView.Tokenizer GRAPE_TOKENS=new MultiAutoCompleteTextView.Tokenizer(){
+        public int findTokenStart(CharSequence text,int cursor){
+            int start=cursor;while(start>0&&!grapeSeparator(text.charAt(start-1)))start--;
+            while(start<cursor&&Character.isWhitespace(text.charAt(start)))start++;
+            return start;
+        }
+        public int findTokenEnd(CharSequence text,int cursor){
+            int end=cursor;while(end<text.length()&&!grapeSeparator(text.charAt(end)))end++;return end;
+        }
+        public CharSequence terminateToken(CharSequence text){return text.toString().trim()+", ";}
+    };
     private MultiAutoCompleteTextView grapeField(LinearLayout parent,String value,int inputType,List<String> suggestions){
         MultiAutoCompleteTextView field=mountField(parent,"Rebsorten (mit Komma trennen)",value,inputType,new MultiAutoCompleteTextView(this));
-        field.setTokenizer(new MultiAutoCompleteTextView.CommaTokenizer());
-        setSuggestions(field,suggestions);return field;
+        field.setTokenizer(GRAPE_TOKENS);
+        setSuggestions(field,suggestions,true);return field;
+    }
+    private void confirmGrapeTypos(EditText field,String previous,Runnable save){
+        String raw=val(field);if(previous!=null&&raw.equals(previous)){save.run();return;}
+        java.util.Map<String,String> corrections=GrapeCatalog.corrections(raw);
+        if(corrections.isEmpty()){save.run();return;}
+        StringBuilder message=new StringBuilder();
+        for(java.util.Map.Entry<String,String> pair:corrections.entrySet()){
+            if(message.length()>0)message.append("\n");
+            message.append(pair.getKey()).append(" → ").append(pair.getValue());
+        }
+        new AlertDialog.Builder(this).setTitle("Meintest du diese Rebsorten?").setMessage(message.toString())
+            .setNegativeButton("Zurück",null).setNeutralButton("So lassen",(d,w)->save.run())
+            .setPositiveButton("Übernehmen",(d,w)->{field.setText(GrapeCatalog.corrected(raw));save.run();}).show();
+    }
+    private EditText cellarField(LinearLayout parent,String title,String value,boolean draft){
+        EditText e=draft?field(parent,title,value,InputType.TYPE_CLASS_TEXT):proposal(parent,title,value);
+        e.setKeyListener(null);e.setCursorVisible(false);e.setFocusable(false);e.setClickable(true);e.setHint("Keller auswählen");
+        e.setCompoundDrawablesWithIntrinsicBounds(0,0,android.R.drawable.arrow_down_float,0);
+        e.setOnClickListener(v->chooseCellar(e));
+        return e;
+    }
+    private void chooseCellar(EditText target){
+        ArrayList<String> options=new ArrayList<>(cellarNames());String current=val(target).trim();
+        int selected=-1;
+        for(int i=0;i<options.size();i++)if(Bottle.matchesValue(options.get(i),current)){selected=i;break;}
+        if(selected<0&&!current.isEmpty()){selected=options.size();options.add(current);}
+        options.add("＋ Neuen Keller eingeben");
+        new AlertDialog.Builder(this).setTitle("Keller wählen")
+            .setSingleChoiceItems(options.toArray(new String[0]),selected,(d,w)->{
+                d.dismiss();
+                if(w<options.size()-1){target.setText(options.get(w));return;}
+                EditText name=new EditText(this);name.setSingleLine(true);name.setHint("Name des neuen Kellers");name.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+                AlertDialog add=new AlertDialog.Builder(this).setTitle("Neuer Keller").setView(name).setNegativeButton("Abbrechen",null).setPositiveButton("Übernehmen",null).create();
+                add.setOnShowListener(v->add.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{
+                    String entered=val(name).trim();if(entered.isEmpty()){name.setError("Bitte einen Namen eingeben.");return;}
+                    for(String existing:cellarNames())if(Bottle.matchesValue(existing,entered)){target.setText(existing);add.dismiss();return;}
+                    target.setText(entered);add.dismiss();
+                }));add.show();
+            }).setNegativeButton("Abbrechen",null).show();
+    }
+    private List<String> rackSuggestions(String cellar,List<Bottle> stock,List<RackLayout> layouts){
+        ArrayList<String> names=new ArrayList<>();
+        for(Bottle b:stock)if(Bottle.matchesValue(b.cellar,cellar))names.add(b.rack);
+        for(RackLayout r:layouts)if(Bottle.matchesValue(r.cellar,cellar))names.add(r.rack);
+        for(PhysicalRack physical:db.physicalRacks())for(PhysicalRack.Link l:physical.links)if(Bottle.matchesValue(l.cellar,cellar))names.add(l.rack);
+        return StemSuggestions.unique(names);
+    }
+    private List<String> slotSuggestions(String cellar,String rack,List<Bottle> stock,List<RackLayout> layouts){
+        ArrayList<String> names=new ArrayList<>();
+        if(rack.trim().isEmpty())return names;
+        for(RackLayout layout:layouts)if(Bottle.matchesValue(layout.cellar,cellar)&&Bottle.matchesValue(layout.rack,rack)){
+            Bottle[] occupied=layout.occupied(stock);
+            for(int i=0;i<occupied.length;i++)if(occupied[i]==null)names.add(layout.slot(i));return names;
+        }
+        for(Bottle b:stock)if(!b.consumed&&Bottle.matchesValue(b.cellar,cellar)&&Bottle.matchesValue(b.rack,rack))names.add(b.slot);
+        return StemSuggestions.unique(names);
+    }
+    private void bindLocationSuggestions(EditText cellar,AutoCompleteTextView rack,AutoCompleteTextView slot,List<Bottle> stock,List<RackLayout> layouts){
+        Runnable racks=()->setSuggestions(rack,rackSuggestions(val(cellar),stock,layouts));
+        Runnable slots=()->setSuggestions(slot,slotSuggestions(val(cellar),val(rack),stock,layouts));
+        ranksAndSlots(racks,slots);
+        cellar.addTextChangedListener(onTextChanged(()->ranksAndSlots(racks,slots)));
+        rack.addTextChangedListener(onTextChanged(slots));
+    }
+    private void ranksAndSlots(Runnable racks,Runnable slots){racks.run();slots.run();}
+    private TextWatcher onTextChanged(Runnable action){
+        return new TextWatcher(){
+            public void beforeTextChanged(CharSequence t,int start,int count,int after){}
+            public void onTextChanged(CharSequence t,int start,int before,int count){action.run();}
+            public void afterTextChanged(Editable t){}
+        };
     }
     private EditText wineTypeField(LinearLayout parent,String value,boolean draft){
         String canonical=Bottle.wineTypeSuggestion(value);
@@ -595,6 +683,7 @@ public final class MainActivity extends Activity {
         TreeSet<String> names=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         for(Bottle b:db.list())names.add(b.cellar);
         for(RackLayout r:db.racks())names.add(r.cellar);
+        for(PhysicalRack p:db.physicalRacks())for(PhysicalRack.Link l:p.links)names.add(l.cellar);
         if(names.isEmpty())names.add(Bottle.DEFAULT_CELLAR);
         return names;
     }
@@ -974,15 +1063,11 @@ public final class MainActivity extends Activity {
         summary.addView(label("Der komplette Fachinhalt wird verschoben.",13,MUTED,false));body.addView(summary);gap(body,12);
         ArrayList<String> otherCellars=new ArrayList<>();
         for(String name:cellarNames())if(!Bottle.matchesValue(name,sourceCellar))otherCellars.add(name);
-        EditText cellar=proposal(body,"Zielkeller",otherCellars.size()==1?otherCellars.get(0):"");
-        cellar.setHint("Keller wählen oder eingeben");
-        EditText rack=proposal(body,"Zielregal / Lagerbereich",sourceRack);
-        EditText slot=proposal(body,"Zielfach",sourceSlot);
-        pair(body,button("Keller wählen",false,()->{
-            if(otherCellars.isEmpty()){cellar.requestFocus();cellar.setError("Namen des Zielkellers eingeben");return;}
-            new AlertDialog.Builder(this).setTitle("Zielkeller").setItems(otherCellars.toArray(new String[0]),(d,i)->cellar.setText(otherCellars.get(i)))
-                .setNegativeButton("Abbrechen",null).show();
-        }),button("Grossfach wählen",false,()->{
+        EditText cellar=cellarField(body,"Zielkeller",otherCellars.size()==1?otherCellars.get(0):"",false);
+        AutoCompleteTextView rack=proposalSuggest(body,"Zielregal / Lagerbereich",sourceRack,Collections.emptyList());
+        AutoCompleteTextView slot=proposalSuggest(body,"Zielfach",sourceSlot,Collections.emptyList());
+        bindLocationSuggestions(cellar,rack,slot,stock,db.racks());
+        addButton(body,"Grossfach wählen",false,()->{
             ArrayList<String> labels=new ArrayList<>();ArrayList<Runnable> choose=new ArrayList<>();
             for(StorageAreas.Area area:StorageAreas.unconfigured(db.list(),db.racks(),null))for(StorageAreas.Bin bin:area.bins)if(bin.shared&&!Bottle.matchesValue(area.cellar,sourceCellar)){
                 labels.add(area.cellar+" · "+area.rack+" / "+bin.slot+" · "+bin.count+" Fl.");
@@ -991,7 +1076,7 @@ public final class MainActivity extends Activity {
             if(labels.isEmpty()){error("Kein vorhandenes Grossfach in einem anderen Keller. Zielregal und Zielfach können direkt eingegeben werden.");return;}
             new AlertDialog.Builder(this).setTitle("Vorhandenes Grossfach wählen").setItems(labels.toArray(new String[0]),(d,i)->choose.get(i).run())
                 .setNegativeButton("Abbrechen",null).show();
-        }));
+        });
         gap(body,12);body.addView(label("Regal und Fach sind vorausgefüllt. Du kannst sie ändern. Ist das Zielfach belegt, wird der Inhalt zusammengeführt.",13,MUTED,false));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Grossfach verschieben").setView(scroll)
             .setNegativeButton("Abbrechen",(d,i)->areaView(sourceCellar,sourceRack)).setPositiveButton("Weiter",null).create();
@@ -1019,7 +1104,7 @@ public final class MainActivity extends Activity {
         LinearLayout body=vertical();body.setPadding(dp(20),dp(8),dp(20),dp(8));ScrollView scroll=new ScrollView(this);scroll.addView(body);
         int text=InputType.TYPE_CLASS_TEXT,number=InputType.TYPE_CLASS_NUMBER;
         String defaultCellar=selectedCellar==null?cellarNames().first():selectedCellar;
-        EditText cellar=field(body,"Keller",existing==null?defaultCellar:existing.cellar,text);
+        EditText cellar=cellarField(body,"Keller",existing==null?defaultCellar:existing.cellar,true);
         EditText name=field(body,six?"Regalname vor Modulbuchstaben":"Regalname / Modul",existing==null?(six||wall?"Einzelflaschen":"A"):existing.rack,text);
         EditText rows=field(body,"Reihen von oben nach unten",existing==null?(wall?"12":six?"12":""):str(existing.rows),number);
         EditText cols=field(body,"Spalten von links nach rechts",existing==null?(wall?"24":six?"4":""):str(existing.cols),number);
@@ -1361,7 +1446,7 @@ public final class MainActivity extends Activity {
                 LinkedHashMap<String,Bottle> unique=new LinkedHashMap<>();
                 List<Bottle> stock=researchStock();stock.sort(Comparator.comparingInt(b->b.drinkingPriority(year)));
                 for(Bottle b:stock)if(!b.consumed&&inCellar(b)&&(!ready.isChecked()||b.drinkingPriority(year)!=3)&&(dashboard||b.matchesSearch(query))){
-                    boolean match=true;for(int i=0;i<filters.length&&!dashboard;i++)if(!Bottle.matchesValue(filterValue(b,i),filters[i])){match=false;break;}
+                    boolean match=true;for(int i=0;i<filters.length&&!dashboard;i++)if(!filterMatches(b,i)){match=false;break;}
                     if(match)unique.putIfAbsent(ResearchKey.id(b),b);
                 }
                 if(unique.isEmpty())throw new IllegalArgumentException("Keine Weine passen zu den aktuellen Filtern.");
@@ -1469,6 +1554,7 @@ public final class MainActivity extends Activity {
             default:return b.slot;
         }
     }
+    private boolean filterMatches(Bottle b,int i){return i==3?GrapeCatalog.matches(b.grapes,filters[i]):Bottle.matchesValue(filterValue(b,i),filters[i]);}
     private int activeFilters() {
         int count=!history&&maturityFilter!=0?1:0;
         for(String filter:filters)if(filter!=null)count++;
@@ -1490,7 +1576,10 @@ public final class MainActivity extends Activity {
         ArrayList<List<String>> values=new ArrayList<>();
         for(int i=0;i<filters.length;i++) {
             TreeSet<String> available=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-            for(Bottle b:bottles)if(b.consumed==history&&inCellar(b))available.add(filterValue(b,i));
+            for(Bottle b:bottles)if(b.consumed==history&&inCellar(b)){
+                if(i==3){List<String> grapes=GrapeCatalog.varieties(b.grapes);if(grapes.isEmpty())available.add("");else available.addAll(grapes);}
+                else available.add(filterValue(b,i));
+            }
             if(filters[i]!=null)available.add(filters[i]);
             List<String> data=new ArrayList<>();data.add(null);data.addAll(available);
             ArrayList<String> display=new ArrayList<>();
@@ -1566,7 +1655,7 @@ public final class MainActivity extends Activity {
         for(Bottle b:bottles) {
             if(b.consumed!=history||!inCellar(b)||!b.matchesSearch(query)||(!history&&!b.matchesMaturity(maturityFilter,now)))continue;
             boolean ok=true;
-            for(int i=0;i<filters.length;i++) if(!Bottle.matchesValue(filterValue(b,i),filters[i])){ok=false;break;}
+            for(int i=0;i<filters.length;i++) if(!filterMatches(b,i)){ok=false;break;}
             if(ok)matches.add(b);
         }
         Comparator<Bottle> byName=Comparator.comparing(b->Bottle.normalize(b.name));
@@ -1806,9 +1895,10 @@ public final class MainActivity extends Activity {
         LinearLayout body=vertical();body.setPadding(dp(20),dp(8),dp(20),dp(8));
         ScrollView scroll=new ScrollView(this);scroll.addView(body);
         body.addView(label("Aktuell: "+b.cellar+(b.rack.isEmpty()?" · Ohne Lagerplatz":" · "+b.rack+" / "+b.slot),14,MUTED,false));
-        EditText cellar=proposal(body,"Zielkeller",b.cellar);
-        EditText rack=proposal(body,"Zielregal / Lagerbereich",b.rack);
-        EditText slot=proposal(body,"Zielplatz / Fach",b.slot);
+        EditText cellar=cellarField(body,"Zielkeller",b.cellar,false);
+        AutoCompleteTextView rack=proposalSuggest(body,"Zielregal / Lagerbereich",b.rack,Collections.emptyList());
+        AutoCompleteTextView slot=proposalSuggest(body,"Zielplatz / Fach",b.slot,Collections.emptyList());
+        bindLocationSuggestions(cellar,rack,slot,db.list(),db.racks());
         CheckBox shared=new CheckBox(this);shared.setText("Grossfach (mehrere Flaschen am Platz)");shared.setChecked(b.sharedSlot);body.addView(shared);
         addButton(body,"Vorhandenen Lagerort wählen",false,()->{
             List<Bottle> stock=db.list();List<RackLayout> racks=db.racks();
@@ -2030,20 +2120,18 @@ public final class MainActivity extends Activity {
         Button reuse=bottle.id==0?button("Bereits bekannten Wein übernehmen",false,()->{}):null;
         if(reuse!=null){gap(body,6);body.addView(reuse,new LinearLayout.LayoutParams(-1,dp(48)));}
         List<Bottle> stems=db.list();
-        ArrayList<String> cellarChoices=new ArrayList<>(StemSuggestions.of(stems,b->b.cellar));
-        ArrayList<String> rackChoices=new ArrayList<>(StemSuggestions.of(stems,b->b.rack));
-        for(RackLayout layout:db.racks()){cellarChoices.add(layout.cellar);rackChoices.add(layout.rack);}
         EditText name=suggestField(body,"Weinname *",bottle.name,text,StemSuggestions.of(stems,b->b.name)),
             producer=suggestField(body,"Produzent",bottle.producer,text,StemSuggestions.of(stems,b->b.producer)),
             vintage=suggestField(body,"Jahrgang (leer bei NV)",str(bottle.vintage),number,StemSuggestions.of(stems,b->str(b.vintage)));
         EditText wineType=wineTypeField(body,bottle.wineType,true);
         gap(body,14);body.addView(label("Lagerort",20,INK,true));
-        EditText cellar=suggestField(body,"Keller",bottle.cellar,text,StemSuggestions.unique(cellarChoices)),
-            rack=suggestField(body,"Regal / Lagerbereich",bottle.rack,text,StemSuggestions.unique(rackChoices)),
-            slot=field(body,"Platz / Fach",bottle.slot,text);
+        EditText cellar=cellarField(body,"Keller",bottle.cellar,true);
+        AutoCompleteTextView rack=suggestField(body,"Regal / Lagerbereich",bottle.rack,text,Collections.emptyList()),
+            slot=suggestField(body,"Platz / Fach",bottle.slot,text,Collections.emptyList());
+        bindLocationSuggestions(cellar,rack,slot,stems,db.racks());
         LinearLayout originHolder=vertical();
         LinearLayout origin=collapsible(originHolder,"Herkunft, Rebsorten & Flaschengrösse",false);
-        AutoCompleteTextView country=suggestField(origin,"Land",bottle.country,text,StemSuggestions.of(stems,b->b.country)),
+        AutoCompleteTextView country=suggestField(origin,"Land",bottle.country,text,StemSuggestions.countries(stems)),
             region=suggestField(origin,"Region",bottle.region,text,StemSuggestions.regions(stems,bottle.country));
         EditText grapes=grapeField(origin,bottle.grapes,text,StemSuggestions.grapes(stems));
         EditText size=suggestField(origin,"Flaschengrösse (ml)",bottle.id==0&&bottle.bottleMl==null?"750":str(bottle.bottleMl),number,StemSuggestions.of(stems,b->str(b.bottleMl)));
@@ -2065,10 +2153,7 @@ public final class MainActivity extends Activity {
             serialButton.setOnClickListener(v->serialAction());updateSerialControl();
         }
         if(reuse!=null)reuse.setOnClickListener(v->chooseWine(name,producer,country,region,grapes,wineType));
-        gap(body,6);pair(body,button("Keller wählen",false,()->{
-            ArrayList<String> choices=new ArrayList<>(cellarNames());
-            new AlertDialog.Builder(this).setTitle("Keller auswählen").setItems(choices.toArray(new String[0]),(d,w)->cellar.setText(choices.get(w))).setNegativeButton("Abbrechen",null).show();
-        }),button("Platz wählen",false,()->{
+        addButton(body,"Platz wählen",false,()->{
             ArrayList<RackLayout> racks=new ArrayList<>();ArrayList<String> names=new ArrayList<>();
             for(RackLayout r:db.racks())if(Bottle.matchesValue(r.cellar,val(cellar))){racks.add(r);names.add(r.rack);}
             if(racks.isEmpty()){error("In diesem Keller ist kein Einzelplatzregal eingerichtet. Regal und Fach können direkt eingegeben werden.");return;}
@@ -2076,7 +2161,7 @@ public final class MainActivity extends Activity {
                 RackLayout chosen=racks.get(w);int free=chosen.firstFree(db.list());
                 chooseSlot(chosen,free<0?"":chosen.slot(free),pos->{rack.setText(chosen.rack);slot.setText(chosen.slot(pos));if(sharedBox!=null)sharedBox.setChecked(false);});
             }).setNegativeButton("Abbrechen",null).show();
-        }));
+        });
         gap(body,8);
         sharedBox=new CheckBox(this);sharedBox.setText("Grossfach – mehrere Flaschen am gleichen Platz");sharedBox.setTextColor(INK);sharedBox.setChecked(bottle.sharedSlot);
         body.addView(sharedBox);TextView storageHint=label("",13,MUTED,false);body.addView(storageHint);
@@ -2151,7 +2236,7 @@ public final class MainActivity extends Activity {
             try {
                 Bottle b=new Bottle(); b.id=bottle.id;b.consumed=bottle.consumed;
                 b.name=val(name);b.producer=val(producer);b.vintage=Bottle.year(val(vintage));
-                b.country=val(country);b.region=val(region);b.grapes=StemSuggestions.cleanGrapeInput(val(grapes));b.wineType=val(wineType);
+                b.country=val(country);b.region=val(region);b.grapes=bottle.id!=0&&val(grapes).equals(bottle.grapes)?bottle.grapes:StemSuggestions.cleanGrapeInput(val(grapes));b.wineType=val(wineType);
                 b.cellar=val(cellar);b.rack=val(rack);b.slot=val(slot);b.sharedSlot=sharedBox.isChecked();b.drinkFrom=Bottle.year(val(from));b.drinkUntil=Bottle.year(val(until));
                 b.peakFrom=Bottle.year(val(peakFrom));b.peakUntil=Bottle.year(val(peakUntil));
                 b.priceCents=Bottle.cents(val(price));b.notes=val(notes);b.criticReviews=CriticReviews.clean(val(criticState));b.wineSource=val(scanSource);
@@ -2213,8 +2298,8 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("Löschen",(d,w)->{db.delete(bottle.id);finishForm();}).show());
         }
         gap(root,8);
-        if(bottle.id==0)pair(root,button("Speichern",false,()->save.run(false)),button("Speichern + nächste",true,()->save.run(true)));
-        else addButton(root,"Änderungen speichern",true,()->save.run(false));
+        if(bottle.id==0)pair(root,button("Speichern",false,()->confirmGrapeTypos(grapes,null,()->save.run(false))),button("Speichern + nächste",true,()->confirmGrapeTypos(grapes,null,()->save.run(true))));
+        else addButton(root,"Änderungen speichern",true,()->confirmGrapeTypos(grapes,bottle.grapes,()->save.run(false)));
         initialDraft=new ArrayList<>();for(EditText e:draftFields)initialDraft.add(val(e));initialShared=sharedBox.isChecked();
         root.setFocusableInTouchMode(true);root.requestFocus();
     }
@@ -2501,8 +2586,8 @@ public final class MainActivity extends Activity {
         place.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         body.addView(label(p.source,12,MUTED,false));
         if(!p.uncertainty.isEmpty())body.addView(label(p.uncertainty,12,MUTED,false));
-        EditText[] values=new EditText[8];
-        for(int i=0;i<8;i++){values[i]=i==6?wineTypeField(body,p.fields[i],false):proposal(body,titles[i],p.fields[i]);if(i==2||i==7)values[i].setInputType(InputType.TYPE_CLASS_NUMBER);}
+        EditText[] values=new EditText[8];List<Bottle> stock=db.list();
+        for(int i=0;i<8;i++)values[i]=wineProposalField(body,titles[i],p.fields[i],i,stock);
         CheckBox window=new CheckBox(this);
         if(!p.drinkFrom.isEmpty()){window.setText("Katalog-Trinkfenster "+p.drinkFrom+" – "+p.drinkUntil+" übernehmen");window.setChecked(true);body.addView(window);}
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("KI-Treffer prüfen").setView(view)
@@ -2512,23 +2597,23 @@ public final class MainActivity extends Activity {
                 if(!applyReviewPlace(place))return;
                 dialog.dismiss();serialAction();
             });
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->confirmGrapeTypos(values[5],null,()->{
                 try{
                     if(!editing||currentBottle==null||currentBottle.id!=0||!serialCapture||pendingPicture==null)return;
                     if(!applyReviewPlace(place))return;
                     Bottle b=new Bottle();b.cellar=val(serialCellar);b.rack=val(serialRack);b.slot=val(serialSlot);
                     b.name=val(values[0]);b.producer=val(values[1]);b.vintage=Bottle.year(val(values[2]));
-                    b.country=val(values[3]);b.region=val(values[4]);b.grapes=val(values[5]);b.wineType=val(values[6]);b.bottleMl=Bottle.volume(val(values[7]));
+                    b.country=val(values[3]);b.region=val(values[4]);b.grapes=GrapeCatalog.clean(val(values[5]));b.wineType=val(values[6]);b.bottleMl=Bottle.volume(val(values[7]));
                     b.wineSource=p.source;
                     if(b.name.trim().isEmpty()){values[0].setError("Weinname prüfen oder nur Foto vormerken");return;}
                     boolean sameIdentity=p.fields[0].equals(b.name)&&p.fields[1].equals(b.producer)&&p.fields[2].equals(val(values[2]));
                     if(window.isChecked()&&sameIdentity&&!p.drinkFrom.isEmpty()){b.drinkFrom=Bottle.year(p.drinkFrom);b.drinkUntil=Bottle.year(p.drinkUntil);}
-                    if(!sameIdentity&&(!p.fields[5].isEmpty()&&p.fields[5].equals(b.grapes)||window.isChecked())){
+                    if(!sameIdentity&&(!p.fields[5].isEmpty()&&GrapeCatalog.identity(p.fields[5]).equals(GrapeCatalog.identity(b.grapes))||window.isChecked())){
                         error("Identität oder Jahrgang geändert: Rebsorten/Trinkfenster zuerst entfernen oder neu prüfen.");return;
                     }
                     b.validate();dialog.dismiss();commitSerial(b);
                 }catch(Exception e){error(e.getMessage());}
-            });
+            }));
         });dialog.show();
     }
     private void scanPhoto(byte[] picture) {
@@ -2611,8 +2696,8 @@ public final class MainActivity extends Activity {
         ScrollView view=new ScrollView(this);LinearLayout body=vertical();body.setPadding(dp(20),dp(10),dp(20),dp(10));view.addView(body);
         body.addView(label(p.source,13,WINE,true));if(!p.uncertainty.isEmpty())body.addView(label(p.uncertainty,13,MUTED,false));
         body.addView(label("Prüfe die Weinidentität. Leere Vorschläge verändern die bisherigen Angaben nicht.",14,MUTED,false));gap(body,8);
-        EditText[] fields=new EditText[8];
-        for(int i=0;i<fields.length;i++){fields[i]=i==6?wineTypeField(body,p.fields[i],false):proposal(body,titles[i],p.fields[i]);fields[i].setHint("Bisher: "+val(target[i]));if(i==2||i==7)fields[i].setInputType(InputType.TYPE_CLASS_NUMBER);}
+        EditText[] fields=new EditText[8];List<Bottle> stock=db.list();
+        for(int i=0;i<fields.length;i++){fields[i]=wineProposalField(body,titles[i],p.fields[i],i,stock);fields[i].setHint("Bisher: "+val(target[i]));}
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Weindaten prüfen").setView(view).setNegativeButton("Abbrechen",null).setPositiveButton("Übernehmen",null).create();
         dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             if(target!=scanFields){dialog.dismiss();return;}
@@ -2666,10 +2751,22 @@ public final class MainActivity extends Activity {
             }catch(Exception e){runOnUiThread(()->{if(scanActive(token)){busy.dismiss();error("Weindatenbank: "+e.getMessage());}});}
         }).start();
     }
-    private EditText proposal(LinearLayout parent,String title,String value) {
+    private EditText proposal(LinearLayout parent,String title,String value){return mountProposal(parent,title,value,new EditText(this));}
+    private <T extends EditText> T mountProposal(LinearLayout parent,String title,String value,T field){
         parent.addView(label(title,13,MUTED,true));gap(parent,5);
-        EditText field=new EditText(this);field.setSingleLine(true);field.setText(value);field.setTextColor(INK);field.setTextSize(16);field.setPadding(dp(12),dp(8),dp(12),dp(8));field.setMinHeight(dp(48));field.setBackground(surface(WHITE,12,LINE));
+        field.setSingleLine(true);field.setText(value);field.setTextColor(INK);field.setTextSize(16);field.setPadding(dp(12),dp(8),dp(12),dp(8));field.setMinHeight(dp(48));field.setBackground(surface(WHITE,12,LINE));
         parent.addView(field,new LinearLayout.LayoutParams(-1,-2));gap(parent,8);return field;
+    }
+    private AutoCompleteTextView proposalSuggest(LinearLayout parent,String title,String value,List<String> suggestions){
+        AutoCompleteTextView field=mountProposal(parent,title,value,new AutoCompleteTextView(this));setSuggestions(field,suggestions);return field;
+    }
+    private EditText wineProposalField(LinearLayout parent,String title,String value,int index,List<Bottle> stock){
+        if(index==6)return wineTypeField(parent,value,false);
+        if(index==5){
+            MultiAutoCompleteTextView field=mountProposal(parent,title,value,new MultiAutoCompleteTextView(this));field.setTokenizer(GRAPE_TOKENS);setSuggestions(field,StemSuggestions.grapes(stock),true);return field;
+        }
+        List<String> suggestions=index==0?StemSuggestions.of(stock,b->b.name):index==1?StemSuggestions.of(stock,b->b.producer):index==3?StemSuggestions.countries(stock):index==4?StemSuggestions.regions(stock,""):index==2?StemSuggestions.of(stock,b->str(b.vintage)):StemSuggestions.of(stock,b->str(b.bottleMl));
+        EditText field=proposalSuggest(parent,title,value,suggestions);if(index==2||index==7)field.setInputType(InputType.TYPE_CLASS_NUMBER);return field;
     }
     private void reviewScan(LabelScan scan) {
         if(scanFields==null)return;
@@ -2682,9 +2779,9 @@ public final class MainActivity extends Activity {
         Spinner producer=spinner(body,"Produzent – Textzeile",lines,0);
         EditText year=proposal(body,"Jahrgang (Vorschlag)",val(target[2]).trim().isEmpty()?scan.year:"");
         year.setInputType(InputType.TYPE_CLASS_NUMBER);
-        EditText country=proposal(body,"Land (Vorschlag)",val(target[3]).trim().isEmpty()?scan.country:"");
-        EditText region=proposal(body,"Region (Vorschlag)",val(target[4]).trim().isEmpty()?scan.region:"");
-        EditText grapes=proposal(body,"Rebsorten",val(target[5]).isEmpty()?scan.grapes:"");
+        EditText country=wineProposalField(body,"Land (Vorschlag)",val(target[3]).trim().isEmpty()?scan.country:"",3,db.list());
+        EditText region=wineProposalField(body,"Region (Vorschlag)",val(target[4]).trim().isEmpty()?scan.region:"",4,db.list());
+        EditText grapes=wineProposalField(body,"Rebsorten",val(target[5]).isEmpty()?scan.grapes:"",5,db.list());
         EditText type=wineTypeField(body,val(target[6]).isEmpty()?scan.wineType:"",false);
         EditText size=proposal(body,"Flaschengrösse (ml)",scan.bottleMl);size.setInputType(InputType.TYPE_CLASS_NUMBER);
         body.addView(label("Unbekannte Angaben leer lassen.",13,MUTED,false));

@@ -125,7 +125,7 @@ public final class Bottle {
     public java.util.List<Object> groupKey() {
         if (!sharedSlot) return java.util.Collections.singletonList(id);
         return java.util.Arrays.asList(normalize(cellar),normalize(rack),normalize(slot),normalize(name),normalize(producer),
-            vintage,normalize(country),normalize(region),normalize(grapes),normalize(wineType),
+            vintage,normalize(country),normalize(region),GrapeCatalog.identity(grapes),normalize(wineType),
             drinkFrom,drinkUntil,peakFrom,peakUntil,priceCents,bottleMl,marketLowCents,marketValueCents,marketSource,marketAsOf,notes,criticReviews,wineSource,consumed);
     }
 
@@ -176,8 +176,8 @@ public final class Bottle {
         return filter >= 2 && filter < MATURITY_FILTERS.length && state.equals(MATURITY_FILTERS[filter]);
     }
     public boolean matchesSearch(String query) {
-        String all = normalize(name+" "+producer+" "+(vintage==null?"NV":vintage)+" "+country+" "+region+" "+grapes+" "+wineType+" "+cellar+" "+rack+" "+slot);
-        for(String word:normalize(query).split("\\s+")) if(!all.contains(word)) return false;
+        String all = GrapeCatalog.fold(name+" "+producer+" "+(vintage==null?"NV":vintage)+" "+country+" "+region+" "+grapes+" "+GrapeCatalog.searchable(grapes)+" "+wineType+" "+cellar+" "+rack+" "+slot);
+        for(String word:GrapeCatalog.fold(query).split("\\s+")) if(!all.contains(word)) return false;
         return true;
     }
 

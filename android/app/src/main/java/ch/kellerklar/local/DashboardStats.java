@@ -70,12 +70,9 @@ final class DashboardStats {
     static List<Bucket> grapes(List<Bottle> stock,int limit){
         Map<String,Bucket> map=new LinkedHashMap<>();
         for(Bottle b:stock){
-            Set<String> once=new HashSet<>();
-            for(String part:b.grapes.split("[,;/+&]")){
-                String grape=part.trim();if(grape.isEmpty()||!once.add(Bottle.normalize(grape)))continue;
-                add(map,grape,grape,"",1);
-            }
-            if(once.isEmpty())add(map,"Nicht erfasst","","",1);
+            List<String> varieties=GrapeCatalog.varieties(b.grapes);
+            for(String grape:varieties)add(map,grape,grape,"",1);
+            if(varieties.isEmpty())add(map,"Nicht erfasst","","",1);
         }
         // A bottle can contribute to several varietals, so no summed "other" category.
         return top(map,limit,false);
