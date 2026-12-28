@@ -360,6 +360,20 @@ final class CellarDb extends SQLiteOpenHelper {
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
+    /** Restore only the original archived records; SQLite location constraints roll back conflicts. */
+    void restoreConsumed(List<Bottle> group){
+        if(group.isEmpty())return;
+        SQLiteDatabase database=getWritableDatabase();database.beginTransaction();
+        try{
+            HashSet<Long> ids=new HashSet<>();
+            ContentValues patch=new ContentValues();patch.put("consumed",0);
+            for(Bottle b:group){
+                if(b.id<=0||!ids.add(b.id)||database.update("bottles",patch,"id=? AND consumed=1",new String[]{Long.toString(b.id)})!=1)
+                    throw new IllegalStateException("Archiv hat sich geändert. Keine Flasche wiederhergestellt.");
+            }
+            database.setTransactionSuccessful();
+        }finally{database.endTransaction();}
+    }
     void consume(long id) {
         ContentValues v = new ContentValues(); v.put("consumed", 1);
         getWritableDatabase().update("bottles", v, "id=?", new String[]{Long.toString(id)});
