@@ -324,6 +324,18 @@ public final class BottleTest {
         check(DashboardStats.regions(stats.stock,5,true).get(0).value==12500L);
         check(DashboardStats.grapes(scoped.stock,5).get(0).value==2);
         check(DashboardStats.summarize(dashSource,"Other",null,2026).bottles==0);
+        Bottle labelA=new Bottle();labelA.name="Amarone";labelA.producer="Domaine";labelA.vintage=2010;labelA.bottleMl=750;
+        Bottle labelB=labelA.additionalVintage(2010);check(Bottle.sameLabelWine(labelA,labelB));check(Bottle.sameLabelVintage(labelA,labelB));
+        labelB.vintage=2007;check(Bottle.sameLabelWine(labelA,labelB)&&!Bottle.sameLabelVintage(labelA,labelB));
+        labelB.vintage=null;check(!Bottle.sameLabelVintage(labelA,labelB));
+        labelB.bottleMl=1500;check(!Bottle.sameLabelWine(labelA,labelB));
+        labelB.bottleMl=750;labelB.producer="Other";check(!Bottle.sameLabelWine(labelA,labelB));
+        labelB.producer=labelA.producer;labelA.country="Italien";labelB.country="Frankreich";check(!Bottle.sameLabelWine(labelA,labelB));
+        check(Bottle.removalDate("2026-12-28").equals("2026-12-28"));invalid(()->Bottle.removalDate("2026-02-30"));
+        check(Bottle.removalRating("")==null&&Bottle.removalRating("5")==5);invalid(()->Bottle.removalRating("6"));invalid(()->Bottle.removalRating("0"));
+        check(Bottle.removalReason("Getrunken").equals("Getrunken"));invalid(()->Bottle.removalReason("anything"));
+        labelA.purchaseSource="Händler Luzern";check(labelA.matchesSearch("Händler Luzern"));
+        labelA.removedReason="Getrunken";labelA.removedRating=4;labelA.removedOn="2026-12-28";labelA.validate();check(labelA.removedReason.isEmpty()&&labelA.removedRating==null&&labelA.removedOn.isEmpty());
         System.out.println("Bottle domain checks passed: "+checks);
     }
 }

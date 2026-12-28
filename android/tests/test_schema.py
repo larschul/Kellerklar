@@ -30,6 +30,9 @@ def rejected(fn):
 for version in (1,2,3,4,5,6):
     old=sqlite3.connect(":memory:")
     legacy_create=creation[0].replace(", wineSource TEXT NOT NULL DEFAULT ''","")
+    for field in ("purchaseSource","removedReason","removedOn","removedNote"):
+        legacy_create=legacy_create.replace(", "+field+" TEXT NOT NULL DEFAULT ''","")
+    legacy_create=legacy_create.replace(", removedRating INTEGER","")
     if version<6:legacy_create=legacy_create.replace(", criticReviews TEXT NOT NULL DEFAULT '[]'","")
     if version<5:legacy_create=re.sub(r", cellar TEXT NOT NULL DEFAULT 'Mein Keller', cellarKey TEXT NOT NULL DEFAULT 'mein keller'","",legacy_create)
     if version<4:
@@ -53,7 +56,7 @@ for version in (1,2,3,4,5,6):
         old.execute("UPDATE bottles SET bottleMl=750,marketLowCents=4200,marketValueCents=4500,marketSource='Example',marketAsOf='2026-12-22' WHERE name='Historic'")
     for statement in migration:
         field=statement.split(" ADD COLUMN ")[1].split()[0]
-        if field=="wineSource" or (version<6 and field=="criticReviews") or (version<5 and field in ("cellar","cellarKey")) or (version<4 and field in ("bottleMl","marketLowCents","marketValueCents","marketSource","marketAsOf")) or (version<3 and field=="sharedSlot") or (version==1 and field in ("country","region","grapes","wineType")):
+        if field in ("wineSource","purchaseSource","removedReason","removedOn","removedNote","removedRating") or (version<6 and field=="criticReviews") or (version<5 and field in ("cellar","cellarKey")) or (version<4 and field in ("bottleMl","marketLowCents","marketValueCents","marketSource","marketAsOf")) or (version<3 and field=="sharedSlot") or (version==1 and field in ("country","region","grapes","wineType")):
             old.execute(statement)
     for statement in drops:old.execute(statement)
     for statement in creation[1:]:old.execute(statement)
@@ -261,3 +264,38 @@ assert v7.execute("SELECT * FROM bottles ORDER BY id").fetchall()==before
 v7.execute("DELETE FROM physical_rack_views WHERE nameKey='grossregal'")
 assert v7.execute("SELECT * FROM bottles ORDER BY id").fetchall()==before
 print("SQLite: v7→v8 physical rack configuration is independent and leaves both cellars intact.")
+
+# v8 to v9: optional metadata is additive. The exact existing bottles and photos are unchanged.
+v8=sqlite3.connect(":memory:")
+original_create=creation[0]
+for field in ("purchaseSource","removedReason","removedOn","removedNote"):
+    original_create=original_create.replace(", "+field+" TEXT NOT NULL DEFAULT ''","")
+original_create=original_create.replace(", removedRating INTEGER","")
+v8.execute(original_create)
+for statement in creation[1:]:v8.execute(statement)
+origin=add(v8,"Einzelregal","A01",vintage=2021,name="Historic")
+v8.execute("UPDATE bottles SET photo=?,notes='Notiz' WHERE id=?",(b"label",origin))
+before=v8.execute("SELECT * FROM bottles").fetchone()
+for statement in migration:
+    if statement.split(" ADD COLUMN ")[1].split()[0] in ("purchaseSource","removedReason","removedOn","removedNote","removedRating"):
+        v8.execute(statement)
+after=v8.execute("SELECT * FROM bottles").fetchone()
+assert after[:len(before)]==before and after[len(before):]==("","","","",None)
+v8.execute("UPDATE bottles SET consumed=1, removedReason='Getrunken', removedOn='2026-12-28', removedRating=4, purchaseSource='Händler' WHERE id=?",(origin,))
+assert v8.execute("SELECT photo,notes,removedRating,purchaseSource FROM bottles WHERE id=?",(origin,)).fetchone()==(b"label","Notiz",4,"Händler")
+occupied=add(v8,"Einzelregal","A01");v8.commit()
+try:
+    with v8:
+        v8.execute("UPDATE bottles SET consumed=0,removedReason='',removedOn='',removedNote='',removedRating=NULL WHERE id=? AND consumed=1",(origin,))
+    raise AssertionError("Restore to occupied position accepted")
+except sqlite3.IntegrityError: pass
+assert v8.execute("SELECT consumed,removedRating FROM bottles WHERE id=?",(origin,)).fetchone()==(1,4)
+v8.execute("DELETE FROM bottles WHERE id=?",(occupied,))
+v8.execute("UPDATE bottles SET consumed=0,removedReason='',removedOn='',removedNote='',removedRating=NULL WHERE id=?",(origin,))
+assert v8.execute("SELECT photo,notes,purchaseSource,removedRating FROM bottles WHERE id=?",(origin,)).fetchone()==(b"label","Notiz","Händler",None)
+# Equivalent conditional photo update prevents overwrite of an existing label.
+missing=add(v8,"Einzelregal","A02",vintage=2021,name="Historic")
+assert v8.execute("UPDATE bottles SET photo=? WHERE id=? AND consumed=0 AND (photo IS NULL OR length(photo)=0)",(b"label",missing)).rowcount==1
+assert v8.execute("UPDATE bottles SET photo=? WHERE id=? AND consumed=0 AND (photo IS NULL OR length(photo)=0)",(b"other",missing)).rowcount==0
+assert v8.execute("SELECT photo FROM bottles WHERE id=?",(missing,)).fetchone()==(b"label",)
+print("SQLite: v8→v9 migration preserves data, withdrawal metadata and photo-copy guards verified.")

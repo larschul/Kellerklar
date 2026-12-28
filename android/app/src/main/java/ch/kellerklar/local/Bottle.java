@@ -54,6 +54,35 @@ public final class Bottle {
     public String marketSource="", marketAsOf="";
     public String criticReviews="[]";
     public String wineSource="";
+    public String purchaseSource="",removedReason="",removedOn="",removedNote="";
+    public Integer removedRating;
+    static final String[] REMOVAL_REASONS={"","Getrunken","Verschenkt","Verkauft","Defekt","Sonstiges"};
+    static boolean sameLabelWine(Bottle a,Bottle b){
+        return !a.isPendingLabel()&&!b.isPendingLabel()&&!normalize(a.name).isEmpty()&&!normalize(a.producer).isEmpty()
+            &&normalize(a.name).equals(normalize(b.name))&&normalize(a.producer).equals(normalize(b.producer))
+            &&a.bottleMl!=null&&a.bottleMl.equals(b.bottleMl)
+            &&(a.country.isEmpty()||b.country.isEmpty()||matchesValue(a.country,b.country))
+            &&(a.region.isEmpty()||b.region.isEmpty()||matchesValue(a.region,b.region));
+    }
+    /** Missing or unspecified vintage never counts as an exact match. */
+    static boolean sameLabelVintage(Bottle a,Bottle b){
+        return sameLabelWine(a,b)&&a.vintage!=null&&a.vintage.equals(b.vintage);
+    }
+    static String removalDate(String value){
+        String v=value==null?"":value.trim();if(v.isEmpty())return "";
+        try{if(!v.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}"))throw new IllegalArgumentException();java.time.LocalDate.parse(v);return v;}
+        catch(Exception e){throw new IllegalArgumentException("Entnahmedatum als JJJJ-MM-TT eingeben.");}
+    }
+    static String removalReason(String value){
+        String v=clean(value,80);
+        for(String reason:REMOVAL_REASONS)if(reason.equals(v))return v;
+        throw new IllegalArgumentException("Ungültiger Entnahmegrund.");
+    }
+    static Integer removalRating(String value){
+        if(value==null||value.trim().isEmpty())return null;
+        if(!value.trim().matches("[1-5]"))throw new IllegalArgumentException("Bewertung muss 1–5 sein.");
+        return Integer.valueOf(value.trim());
+    }
     public boolean consumed, sharedSlot;
 
     public static Integer year(String value) {
@@ -126,7 +155,7 @@ public final class Bottle {
         if (!sharedSlot) return java.util.Collections.singletonList(id);
         return java.util.Arrays.asList(normalize(cellar),normalize(rack),normalize(slot),normalize(name),normalize(producer),
             vintage,normalize(country),normalize(region),GrapeCatalog.identity(grapes),normalize(wineType),
-            drinkFrom,drinkUntil,peakFrom,peakUntil,priceCents,bottleMl,marketLowCents,marketValueCents,marketSource,marketAsOf,notes,criticReviews,wineSource,consumed);
+            drinkFrom,drinkUntil,peakFrom,peakUntil,priceCents,bottleMl,marketLowCents,marketValueCents,marketSource,marketAsOf,notes,criticReviews,wineSource,purchaseSource,removedReason,removedOn,removedNote,removedRating,consumed);
     }
 
     public void validate() {
@@ -134,6 +163,9 @@ public final class Bottle {
         if(cellar.isEmpty())throw new IllegalArgumentException("Bitte einen Kellernamen eingeben.");
         country = clean(country, 120); region = clean(region, 180); grapes = clean(grapes, 250); wineType = clean(wineType, 80);
         rack = clean(rack, 120); slot = clean(slot, 120); notes = cleanNotes(notes); wineSource=clean(wineSource,1200);criticReviews=clean(criticReviews,40000); if(criticReviews.isEmpty())criticReviews="[]";
+        purchaseSource=clean(purchaseSource,250);removedReason=removalReason(removedReason);removedOn=removalDate(removedOn);removedNote=cleanNotes(removedNote);
+        if(removedRating!=null&&(removedRating<1||removedRating>5))throw new IllegalArgumentException("Bewertung muss 1–5 sein.");
+        if(!consumed){removedReason="";removedOn="";removedNote="";removedRating=null;}
         if (name.isEmpty()) throw new IllegalArgumentException("Bitte einen Weinnamen eingeben.");
         if (sharedSlot && (rack.isEmpty() || slot.isEmpty())) throw new IllegalArgumentException("Für ein Grossfach Regal und Fach angeben.");
         if (rack.isEmpty() != slot.isEmpty()) throw new IllegalArgumentException("Regal und Flaschenplatz gemeinsam angeben oder beide leer lassen.");
@@ -176,7 +208,7 @@ public final class Bottle {
         return filter >= 2 && filter < MATURITY_FILTERS.length && state.equals(MATURITY_FILTERS[filter]);
     }
     public boolean matchesSearch(String query) {
-        String all = GrapeCatalog.fold(name+" "+producer+" "+(vintage==null?"NV":vintage)+" "+country+" "+region+" "+grapes+" "+GrapeCatalog.searchable(grapes)+" "+wineType+" "+cellar+" "+rack+" "+slot);
+        String all = GrapeCatalog.fold(name+" "+producer+" "+(vintage==null?"NV":vintage)+" "+country+" "+region+" "+grapes+" "+GrapeCatalog.searchable(grapes)+" "+wineType+" "+cellar+" "+rack+" "+slot+" "+purchaseSource);
         for(String word:GrapeCatalog.fold(query).split("\\s+")) if(!all.contains(word)) return false;
         return true;
     }
