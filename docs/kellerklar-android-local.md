@@ -165,3 +165,11 @@ die Datenbankmigration 7 → 8 erstellt nur eine neue Tabelle.
 - Neue Platznamen sind automatisch eindeutig oder können vor dem Speichern angepasst werden. Rechts folgt ein leeres Präfix der vorhandenen Zeilennummerierung; links sind eigene Präfixe möglich, beim Oberbau wird die Stufe von unten nach oben fortgesetzt. Rechteckige Erweiterungen lassen sich durch Entfernen einzelner neu angelegter Plätze an unregelmässige Geometrien anpassen.
 - Änderungen sind bis zum Speichern lokal und rückgängig machbar. Gespeicherte Adressen und deren Grossflaschenreservierung werden nicht umbenannt oder gelöscht; alle aktiven Flaschen samt Alias-Adressen werden vor dem Speichern geprüft. Das Verschieben der Rastergeometrie aktualisiert **keine** Flaschendaten; die neue Position muss der physischen Anordnung entsprechen.
 - Datenbank v10 erweitert v9 additiv um die Regalgeometrie; die vollständige Sicherung v11 enthält sie ebenfalls. Alte Rechtecklayouts und Sicherungen bleiben lesbar. Keine automatische Änderung der bestehenden Regalgrössen beim Update.
+
+
+### 0.32 Alpha – stabile Spaltenachsen und Weinfarben
+
+- Links bei Buchstabenregalen ohne Präfix mit negativer Spaltennummer ergänzen (A−2, A−1, A01, A02). Erste Rasterzeile wählbar, die normale Nummerierung und alle bisherigen Platzadressen bleiben unverändert; positive Namen werden wie früher kompakt angezeigt. Der tatsächliche Minuscharakter unterscheidet A−10 eindeutig von A10; bei einstelligen Spalten funktioniert auch die Tastatureingabe A-1. A(-10) ist eine eindeutige Alternative zur Eingabe des Minuszeichens.
+- Der Oberbau orientiert sich an der vorhandenen Spaltenachse. Im Editor werden zusätzlich die technischen Rasterkoordinaten in Klammern angezeigt; keine automatische Umnummerierung gespeicherter Bereiche.
+- Einheitliche Weintypfarben in Regalübersicht, Detailansicht, Editor und Dashboard; Legende für Rot, Weiss, Rosé, Schaum, Süss, Port, unbekannten Weintyp, freie, reservierte und neue Plätze.
+- Keine Schemaänderung gegenüber 0.31; vorhandene Backups bleiben kompatibel.

@@ -248,6 +248,28 @@ public final class BottleTest {
         check(wall.index("l-24")==287&&wall.index("A-25")==-1&&wall.index("M-01")==-1);
         check(wall.startIndex("A-24",2)==23);check(wall.slot(wall.startIndex("A-24",2)+1).equals("B-01"));
         invalid(()->wall.startIndex("L-24",2));invalid(()->new RackLayout("Home","Invalid",27,4,"",RackLayout.LETTER_ROW));
+        // Negative labels are distinct from the permanent positive address, even at magnitude 10.
+        RackLayout negative=wall.addLeftNegative(0,11,2,false);
+        check(negative.capacity==310&&negative.cols==26&&negative.rows==12);
+        check(negative.slot(0).equals("A−2")&&negative.slot(1).equals("A−1"));
+        check(negative.index("A-1")==1&&negative.index("A01")==2&&negative.index("A-01")==2);
+        check(negative.displaySlot(2).equals("A01")&&negative.displaySlot(1).equals("A−1"));
+        check(negative.columnLabel(0).equals("−2")&&negative.columnLabel(1).equals("−1")&&negative.columnLabel(2).equals("01"));
+        check(negative.rowLabel(0).equals("A")&&negative.rowLabel(11).equals("L"));
+        check(!negative.available(11*negative.cols)&&negative.reserved(negative.index("L-01")));
+        negative.requirePreserves(wall);
+        RackLayout negativeMore=negative.addLeftNegative(0,11,8,false);
+        check(negativeMore.slot(0).equals("A−10")&&negativeMore.index("A(-10)")==0);
+        check(negativeMore.index("A-10")!=negativeMore.index("A−10"));
+        check(negativeMore.displaySlot(negativeMore.index("A-10")).equals("A10"));
+        negativeMore.requirePreserves(negative);
+        RackLayout signedRestore=new RackLayout(negativeMore.cellar,negativeMore.rack,negativeMore.rows,negativeMore.cols,negativeMore.prefix,negativeMore.mode,negativeMore.geometry());
+        check(signedRestore.sameLayout(negativeMore)&&signedRestore.index("A-1")==negativeMore.index("A−1"));
+        RackLayout topSigned=negative.addAbove(0,4,2,"O");
+        check(topSigned.index("O1−1")>=0&&topSigned.index("O1-01")>=0&&topSigned.index("O2-02")>=0);
+        check(topSigned.rowLabel(0).equals("O2")&&topSigned.columnLabel(2).equals("01"));
+        check(topSigned.firstBaseRow()==2);
+        topSigned.requirePreserves(negative);
         // Editable physical layout: a narrower new module, right continuation and irregular upper rows.
         RackLayout left=wall.addSide(true,11,2,"L-",true);
         check(left.capacity==310&&left.rows==12&&left.cols==26);
@@ -259,16 +281,16 @@ public final class BottleTest {
         check(right.reserved(right.index("L-26")));
         RackLayout upper=right.addAbove(2,4,6,"O");
         check(upper.capacity==356&&upper.rows==18&&upper.cols==28);
-        check(upper.index("O1-03")>=0&&upper.index("O6-06")>=0);
+        check(upper.index("O1-01")>=0&&upper.index("O6-04")>=0);
         RackLayout extraUpper=upper.addAbove(2,4,2,"O");
-        check(extraUpper.capacity==upper.capacity+8&&extraUpper.index("O7-03")>=0&&extraUpper.index("O8-06")>=0);
+        check(extraUpper.capacity==upper.capacity+8&&extraUpper.index("O7-01")>=0&&extraUpper.index("O8-04")>=0);
         extraUpper.requirePreserves(upper);
         check(!upper.available(0));
-        RackLayout cut=upper.editNew(upper.index("O6-03"),"",false,true,wall)
-                            .editNew(upper.index("O6-04"),"",false,true,wall);
-        check(cut.capacity==354&&cut.index("O6-03")<0);
-        RackLayout renamed=cut.editNew(cut.index("O6-05"),"O-Spezial",true,false,wall);
-        check(renamed.reserved(renamed.index("O-Spezial"))&&renamed.index("O6-05")==-1);
+        RackLayout cut=upper.editNew(upper.index("O6-01"),"",false,true,wall)
+                            .editNew(upper.index("O6-02"),"",false,true,wall);
+        check(cut.capacity==354&&cut.index("O6-01")<0);
+        RackLayout renamed=cut.editNew(cut.index("O6-03"),"O-Spezial",true,false,wall);
+        check(renamed.reserved(renamed.index("O-Spezial"))&&renamed.index("O6-03")==-1);
         invalid(()->renamed.editNew(renamed.index("A-01"),"NEU",false,false,wall));
         invalid(()->renamed.editNew(renamed.index("O-Spezial"),"A01",true,false,wall));
         invalid(()->renamed.addAbove(0,4,2,"X")); // unequal upper edges
