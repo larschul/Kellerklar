@@ -249,6 +249,11 @@ public final class BottleTest {
         check(wall.startIndex("A-24",2)==23);check(wall.slot(wall.startIndex("A-24",2)+1).equals("B-01"));
         invalid(()->wall.startIndex("L-24",2));invalid(()->new RackLayout("Home","Invalid",27,4,"",RackLayout.LETTER_ROW));
         // Negative labels are distinct from the permanent positive address, even at magnitude 10.
+        RackLayout fourLeft=wall.addLeftNegative(0,11,4,false);
+        check(fourLeft.cols==28&&fourLeft.columnLabel(0).equals("−4")&&fourLeft.columnLabel(3).equals("−1"));
+        check(fourLeft.columnLabel(4).equals("01")&&fourLeft.columnLabel(27).equals("24"));
+        check(fourLeft.slot(0).equals("A−4")&&fourLeft.displaySlot(4).equals("A01")&&fourLeft.index("A-24")==27);
+        fourLeft.requirePreserves(wall);
         RackLayout negative=wall.addLeftNegative(0,11,2,false);
         check(negative.capacity==310&&negative.cols==26&&negative.rows==12);
         check(negative.slot(0).equals("A−2")&&negative.slot(1).equals("A−1"));

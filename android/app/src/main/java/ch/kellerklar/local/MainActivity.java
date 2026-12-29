@@ -1466,9 +1466,9 @@ public final class MainActivity extends Activity {
             RackLayout layout=draft;Bottle[] occupied=layout.occupied(db.list());
             LinearLayout header=horizontal();grid.addView(header);
             header.addView(label("",10,WHITE,true),new LinearLayout.LayoutParams(dp(34),dp(24)));
-            for(int c=0;c<layout.cols;c++){String axis=layout.columnLabel(c);TextView h=label((axis.isEmpty()?"":axis+"  ")+"["+str(c+1)+"]",10,WHITE,true);h.setGravity(Gravity.CENTER);header.addView(h,new LinearLayout.LayoutParams(dp(76),dp(24)));}
+            for(int c=0;c<layout.cols;c++){TextView h=label(visibleRackAxis(layout,false,c),12,WHITE,true);h.setGravity(Gravity.CENTER);header.addView(h,new LinearLayout.LayoutParams(dp(76),dp(24)));}
             for(int r=0;r<layout.rows;r++){
-                LinearLayout row=horizontal();grid.addView(row);String axis=layout.rowLabel(r);TextView h=label((axis.isEmpty()?"":axis+"\n")+"["+str(r+1)+"]",10,WHITE,true);h.setGravity(Gravity.CENTER);row.addView(h,new LinearLayout.LayoutParams(dp(34),dp(46)));
+                LinearLayout row=horizontal();grid.addView(row);TextView h=label(visibleRackAxis(layout,true,r),12,WHITE,true);h.setGravity(Gravity.CENTER);row.addView(h,new LinearLayout.LayoutParams(dp(34),dp(46)));
                 for(int c=0;c<layout.cols;c++){
                     int index=r*layout.cols+c;LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(76),dp(46));
                     if(!layout.available(index)){row.addView(new View(MainActivity.this),lp);continue;}
@@ -1484,7 +1484,7 @@ public final class MainActivity extends Activity {
             RackZoomViewport preview=new RackZoomViewport(MainActivity.this,grid);
             panel.addView(preview,new LinearLayout.LayoutParams(-1,0,1));gap(panel,5);
             LinearLayout tools=horizontal();tools.setGravity(Gravity.CENTER_VERTICAL);
-            TextView hint=label("Neue Plätze antippen · Rasterzahlen in [ ]",12,MUTED,false);
+            TextView hint=label("Neue Plätze antippen, um sie zu bearbeiten",12,MUTED,false);
             tools.addView(hint,new LinearLayout.LayoutParams(0,-2,1));
             tools.addView(button("−",false,()->preview.step(1f/1.35f)),new LinearLayout.LayoutParams(dp(42),dp(42)));
             tools.addView(button("Einpassen",false,preview::fit),new LinearLayout.LayoutParams(dp(90),dp(42)));
@@ -1497,18 +1497,34 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("Abbrechen",null).show();
         }
         int integer(EditText field){return Integer.parseInt(val(field).trim());}
+        /** Select using the displayed physical place labels. Index translation stays in the app. */
+        Spinner axisChoice(LinearLayout body,String title,boolean row,boolean outside,int initial){
+            int size=row?draft.rows:draft.cols;
+            List<String> labels=new ArrayList<>();
+            java.util.Map<String,Integer> counts=new java.util.HashMap<>();
+            for(int i=0;i<size;i++){String name=visibleRackAxis(draft,row,i);counts.merge(name,1,Integer::sum);}
+            if(outside)labels.add(row?"Oberhalb des Regals":"Links neben dem Regal");
+            for(int i=0;i<size;i++){
+                String name=visibleRackAxis(draft,row,i);
+                String physical=(i+1)+". "+(row?"Reihe von oben":"Spalte von links");
+                labels.add(name.isEmpty()?physical:counts.get(name)>1?name+" · "+physical:name);
+            }
+            if(outside)labels.add(row?"Unterhalb des Regals":"Rechts neben dem Regal");
+            return spinner(body,title,labels,Math.max(0,Math.min(labels.size()-1,initial+(outside?1:0))));
+        }
         LinearLayout editBody(){LinearLayout b=vertical();b.setPadding(dp(20),dp(8),dp(20),dp(12));return b;}
         ScrollView scroll(LinearLayout body){ScrollView sv=new ScrollView(MainActivity.this);sv.addView(body);return sv;}
         void addDialog(int kind){
             LinearLayout body=editBody();
             final boolean above=kind==2,area=kind==3;
             String title=kind==0?"Gestell links":kind==1?"Gestell rechts":above?"Oberbau hinzufügen":"Freie Rasterfläche";
-            body.addView(label(above?"Spalten gemäss Rasterzahlen in Klammern auswählen. Nur Spalten mit gleicher Oberkante auswählen.":area?"Rasterzeile und -spalte in der Vorschau wählen. Bestehende Plätze werden nicht überschrieben.":kind==0?"Links ohne Präfix: negative Spalten (A−2, A−1 | A01, A02). Wähle die erste Rasterzeile passend zur Höhe.":"Ein neues Gestell wird unten bündig ausgerichtet.",13,MUTED,false));
-            EditText startRow=(area||kind==0)?field(body,"Erste Rasterzeile (Zahl in Klammern)",kind==0?str(draft.firstBaseRow()+1):"1",InputType.TYPE_CLASS_NUMBER):null;
-            EditText startCol=(above||area)?field(body,"Erste Rasterspalte","1",InputType.TYPE_CLASS_NUMBER):null;
+            boolean signedLeft=kind==0&&draft.mode==RackLayout.LETTER_ROW;
+            body.addView(label(above?"Erste Spalte auswählen; die ausgewählten Spalten müssen dieselbe Oberkante haben.":area?"Reihe und Spalte auswählen. Bestehende Plätze werden nicht überschrieben.":signedLeft?"Links wird automatisch negativ nummeriert. Die vorhandenen Plätze behalten ihre Adressen.":kind==0?"Gestell links neben dem bestehenden Regal anfügen.":"Ein neues Gestell wird unten bündig ausgerichtet.",13,MUTED,false));
+            Spinner startRow=(area||kind==0)?axisChoice(body,"Erste Reihe",true,false,kind==0?draft.firstBaseRow():0):null;
+            Spinner startCol=(above||area)?axisChoice(body,"Erste Spalte",false,false,0):null;
             EditText rows=field(body,"Anzahl Reihen",above?"6":"11",InputType.TYPE_CLASS_NUMBER);
-            EditText cols=field(body,"Plätze pro Reihe",above?"4":"2",InputType.TYPE_CLASS_NUMBER);
-            EditText name=field(body,kind==1?"Präfix (leer = Reihe fortsetzen)":kind==0?"Präfix (leer = negative Spalten)":"Präfix",kind==0?(draft.mode==RackLayout.LETTER_ROW?"":"L-"):kind==1?"":above?"O":"N-",InputType.TYPE_CLASS_TEXT);
+            EditText cols=field(body,"Plätze pro Reihe",kind==0||above?"4":"2",InputType.TYPE_CLASS_NUMBER);
+            EditText name=signedLeft?null:field(body,kind==1?"Präfix (optional; leer = Nummerierung fortsetzen)":"Präfix",kind==0?"L-":kind==1?"":above?"O":"N-",InputType.TYPE_CLASS_TEXT);
             CheckBox big=new CheckBox(MainActivity.this);big.setText("Unterste neue Reihe für Grossflaschen reservieren");big.setTextColor(INK);
             if(!above){big.setChecked(kind==1&&draft.hasReserved());body.addView(big);}
             body.addView(label("Anzahl Reihen × Plätze pro Reihe = neue Kapazität. Einzelne neue Plätze kannst du anschliessend entfernen oder umbenennen.",12,MUTED,false));
@@ -1516,9 +1532,9 @@ public final class MainActivity extends Activity {
             form.setOnShowListener(d->form.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
                 try{
                     int h=integer(rows),w=integer(cols);RackLayout next;
-                    if(above)next=draft.addAbove(integer(startCol)-1,w,h,val(name));
-                    else if(area)next=draft.addArea(integer(startRow)-1,integer(startCol)-1,h,w,val(name),big.isChecked());
-                    else if(kind==0)next=val(name).trim().isEmpty()?draft.addLeftNegative(integer(startRow)-1,h,w,big.isChecked()):draft.addArea(integer(startRow)-1,-w,h,w,val(name),big.isChecked());
+                    if(above)next=draft.addAbove(startCol.getSelectedItemPosition(),w,h,val(name));
+                    else if(area)next=draft.addArea(startRow.getSelectedItemPosition(),startCol.getSelectedItemPosition(),h,w,val(name),big.isChecked());
+                    else if(kind==0)next=signedLeft?draft.addLeftNegative(startRow.getSelectedItemPosition(),h,w,big.isChecked()):draft.addArea(startRow.getSelectedItemPosition(),-w,h,w,val(name),big.isChecked());
                     else next=draft.addSide(false,h,w,val(name),big.isChecked());
                     update(next);form.dismiss();
                 }catch(NumberFormatException e){error("Bitte gültige ganze Zahlen eingeben.");}
@@ -1526,18 +1542,16 @@ public final class MainActivity extends Activity {
             }));form.show();
         }
         void moveDialog(){
-            LinearLayout body=editBody();body.addView(label("Wähle einen rechteckigen Bereich anhand der Rasterzahlen. Die Lagerplatznamen bleiben erhalten. Nur verschieben, wenn auch das physische Gestell entsprechend angeordnet wird.",13,MUTED,false));
-            EditText fromRow=field(body,"Auswahl: erste Zeile","1",InputType.TYPE_CLASS_NUMBER);
-            EditText fromCol=field(body,"Auswahl: erste Spalte","1",InputType.TYPE_CLASS_NUMBER);
-            EditText rows=field(body,"Auswahl: Reihen",str(draft.rows),InputType.TYPE_CLASS_NUMBER);
-            EditText cols=field(body,"Auswahl: Spalten","4",InputType.TYPE_CLASS_NUMBER);
-            int signed=InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_SIGNED;
-            EditText toRow=field(body,"Ziel: erste Zeile","1",signed);
-            EditText toCol=field(body,"Ziel: erste Spalte",str(draft.cols+1),signed);
-            body.addView(label("0 bzw. negative Zielzahlen erweitern das Raster nach oben oder links.",12,MUTED,false));
+            LinearLayout body=editBody();body.addView(label("Bereich und Ziel anhand der angezeigten Reihen und Spalten auswählen. Die Lagerplatznamen bleiben erhalten. Nur verschieben, wenn auch das physische Gestell so angeordnet ist.",13,MUTED,false));
+            Spinner fromRow=axisChoice(body,"Auswahl: erste Reihe",true,false,0);
+            Spinner fromCol=axisChoice(body,"Auswahl: erste Spalte",false,false,0);
+            EditText rows=field(body,"Anzahl Reihen",str(draft.rows),InputType.TYPE_CLASS_NUMBER);
+            EditText cols=field(body,"Anzahl Spalten","4",InputType.TYPE_CLASS_NUMBER);
+            Spinner toRow=axisChoice(body,"Ziel: erste Reihe",true,true,0);
+            Spinner toCol=axisChoice(body,"Ziel: erste Spalte",false,true,draft.cols);
             AlertDialog form=new AlertDialog.Builder(MainActivity.this).setTitle("Bereich verschieben").setView(scroll(body)).setNegativeButton("Abbrechen",null).setPositiveButton("Vorschau",null).create();
             form.setOnShowListener(d->form.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-                try{update(draft.moveArea(integer(fromRow)-1,integer(fromCol)-1,integer(rows),integer(cols),integer(toRow)-1,integer(toCol)-1));form.dismiss();}
+                try{update(draft.moveArea(fromRow.getSelectedItemPosition(),fromCol.getSelectedItemPosition(),integer(rows),integer(cols),toRow.getSelectedItemPosition()-1,toCol.getSelectedItemPosition()-1));form.dismiss();}
                 catch(NumberFormatException e){error("Bitte gültige ganze Zahlen eingeben.");}catch(Exception e){error(e.getMessage());}
             }));form.show();
         }
@@ -1593,6 +1607,13 @@ public final class MainActivity extends Activity {
             }catch(NumberFormatException e){error("Bitte Reihen und Spalten als ganze Zahlen angeben.");}
              catch(Exception e){error(e.getMessage());}
         }));dialog.show();
+    }
+    /** Show only meaningful address axes; do not expose the editor's internal coordinate indexes. */
+    private String visibleRackAxis(RackLayout layout,boolean row,int i){
+        String address=row?layout.rowLabel(i):layout.columnLabel(i);
+        if(!address.isEmpty())return address;
+        if(layout.mode==RackLayout.LETTER_ROW)return "";
+        return String.format(Locale.ROOT,"%02d",i+1);
     }
     private void rackView(RackLayout layout){rackView(layout,layout.custom||layout.mode==RackLayout.LETTER_ROW);}
     private void rackView(RackLayout layout,boolean compact){rackView(layout,compact,null,false,-1);}
@@ -1653,11 +1674,11 @@ public final class MainActivity extends Activity {
             LinearLayout header=horizontal();grid.addView(header);
             header.addView(label("",11,WHITE,true),new LinearLayout.LayoutParams(dp(27),dp(27)));
             for(int col=0;col<layout.cols;col++){
-                String axis=layout.columnLabel(col);TextView c=label(axis.isEmpty()?"#"+(col+1):axis,10,WHITE,true);c.setGravity(android.view.Gravity.CENTER);
+                TextView c=label(visibleRackAxis(layout,false,col),11,WHITE,true);c.setGravity(android.view.Gravity.CENTER);
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(width),dp(27));if(layout.moduleOrder()&&col>0&&col%4==0)lp.setMarginStart(dp(2));header.addView(c,lp);
             }
             for(int row=0;row<layout.rows;row++){
-                LinearLayout line=horizontal();grid.addView(line);String axis=layout.rowLabel(row);TextView letter=label(axis.isEmpty()?"#"+str(row+1):axis,12,WHITE,true);letter.setGravity(android.view.Gravity.CENTER);
+                LinearLayout line=horizontal();grid.addView(line);TextView letter=label(visibleRackAxis(layout,true,row),12,WHITE,true);letter.setGravity(android.view.Gravity.CENTER);
                 line.addView(letter,new LinearLayout.LayoutParams(dp(27),dp(48)));
                 for(int col=0;col<layout.cols;col++){
                     final int i=row*layout.cols+col;Bottle b=occupied[i];

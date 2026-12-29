@@ -173,3 +173,10 @@ die Datenbankmigration 7 → 8 erstellt nur eine neue Tabelle.
 - Der Oberbau orientiert sich an der vorhandenen Spaltenachse. Im Editor werden zusätzlich die technischen Rasterkoordinaten in Klammern angezeigt; keine automatische Umnummerierung gespeicherter Bereiche.
 - Einheitliche Weintypfarben in Regalübersicht, Detailansicht, Editor und Dashboard; Legende für Rot, Weiss, Rosé, Schaum, Süss, Port, unbekannten Weintyp, freie, reservierte und neue Plätze.
 - Keine Schemaänderung gegenüber 0.31; vorhandene Backups bleiben kompatibel.
+
+
+### 0.33 Alpha – vereinfachte Regalachsen
+
+- Linkes Gestell bei Buchstabenregalen standardmässig mit vier negativen Spalten ergänzen: −4, −3, −2, −1, danach unverändert 01–24. Anzahl Reihen und Breite bleiben wählbar. Keine Spalte 0, keine Umnummerierung vorhandener Adressen.
+- Editor und Platzansicht zeigen ausschliesslich die tatsächlichen Reihen-/Spaltennamen ohne eingeklammerte technische Rasterkoordinaten. Beim Hinzufügen und Verschieben werden Reihen und Spalten über Dropdowns in sichtbarer Reihenfolge gewählt. Die interne Geometrie und bestehende Flaschenzuordnungen bleiben unverändert. Bei unklaren Achsen stehen beschreibende physische Positionen nur in der Auswahl zur Verfügung.
+- Keine neue Datenbankmigration. Gespeicherte Regale werden beim Update nicht automatisch verändert.
