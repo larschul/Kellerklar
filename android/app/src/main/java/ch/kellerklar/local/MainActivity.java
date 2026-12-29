@@ -27,6 +27,7 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.View;
+import android.view.Gravity;
 import android.view.WindowInsets;
 import android.widget.*;
 import java.text.SimpleDateFormat;
@@ -34,6 +35,7 @@ import java.util.Date;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Calendar;
 import java.util.List;
@@ -352,7 +354,7 @@ public final class MainActivity extends Activity {
         if(rack.trim().isEmpty())return names;
         for(RackLayout layout:layouts)if(Bottle.matchesValue(layout.cellar,cellar)&&Bottle.matchesValue(layout.rack,rack)){
             Bottle[] occupied=layout.occupied(stock);
-            for(int i=0;i<occupied.length;i++)if(occupied[i]==null)names.add(layout.slot(i));return names;
+            for(int i=0;i<occupied.length;i++)if(layout.available(i)&&occupied[i]==null)names.add(layout.slot(i));return names;
         }
         for(Bottle b:stock)if(!b.consumed&&Bottle.matchesValue(b.cellar,cellar)&&Bottle.matchesValue(b.rack,rack))names.add(b.slot);
         return StemSuggestions.unique(names);
@@ -690,8 +692,8 @@ public final class MainActivity extends Activity {
         }
         for(RackLayout rack:layouts)if(Bottle.matchesValue(rack.cellar,selectedCellar)){
             Bottle[] occupied=rack.occupied(bottles);int[] colors=new int[occupied.length];int used=0;
-            for(int i=0;i<colors.length;i++){if(occupied[i]!=null){used++;colors[i]=rackWineColor(occupied[i]);}else colors[i]=rack.reserved(i)?0xffd8c9ac:SOFT;}
-            cards.add(miniCard(rack.rack,(selectedCellar==null?rack.cellar+" · ":"")+used+" belegt · "+(colors.length-used)+" frei",miniRack(rack.rows,rack.cols,colors),()->rackView(rack)));
+            for(int i=0;i<colors.length;i++){if(!rack.available(i)){colors[i]=0;continue;}if(occupied[i]!=null){used++;colors[i]=rackWineColor(occupied[i]);}else colors[i]=rack.reserved(i)?0xffd8c9ac:SOFT;}
+            cards.add(miniCard(rack.rack,(selectedCellar==null?rack.cellar+" · ":"")+used+" belegt · "+(rack.capacity-used)+" frei",miniRack(rack.rows,rack.cols,colors),()->rackView(rack)));
         }
         for(StorageAreas.Area area:StorageAreas.unconfigured(bottles,layouts,selectedCellar)){
             boolean linked=false;for(PhysicalRack rack:physical)if(rack.link(area.cellar,area.rack)!=null){linked=true;break;}
@@ -935,7 +937,7 @@ public final class MainActivity extends Activity {
         if(dashboardRack!=null&&!dashboardRack.isEmpty()&&selectedCellar!=null){
             RackLayout rack=findRack(selectedCellar,dashboardRack);
             if(rack!=null){int used=0;for(Bottle b:rack.occupied(bottles))if(b!=null)used++;
-                LinearLayout occupancy=dashboardCard(list);occupancy.addView(label("Regalbelegung",19,WINE,true));occupancy.addView(label(used+" von "+(rack.rows*rack.cols)+" Plätzen belegt · "+(rack.rows*rack.cols-used)+" frei",14,INK,false));gap(occupancy,7);progressBar(occupancy,used,rack.rows*rack.cols,READY,10);}
+                LinearLayout occupancy=dashboardCard(list);occupancy.addView(label("Regalbelegung",19,WINE,true));occupancy.addView(label(used+" von "+rack.capacity+" Plätzen belegt · "+(rack.capacity-used)+" frei",14,INK,false));gap(occupancy,7);progressBar(occupancy,used,rack.capacity,READY,10);}
         }
         if(d.bottles==0){LinearLayout empty=dashboardCard(list);empty.addView(label("Noch keine Flaschen in diesem Bereich",18,WINE,true));empty.addView(label("Erfasse Weine, um hier deine Kennzahlen und Diagramme zu sehen.",14,MUTED,false));return;}
         LinearLayout maturity=dashboardCard(list);
@@ -1065,7 +1067,7 @@ public final class MainActivity extends Activity {
         }
         for(RackLayout r:layouts){
             int n=0;for(Bottle b:r.occupied(stock))if(b!=null)n++;
-            rackPickerRow(list,picker,r.rack,r.cellar+" · "+n+" / "+(r.rows*r.cols)+" Plätze belegt",n,r.rows*r.cols,()->rackView(r),()->rackConfig(r,false));entries++;
+            rackPickerRow(list,picker,r.rack,r.cellar+" · "+n+" / "+r.capacity+" Plätze belegt",n,r.capacity,()->rackView(r),()->rackEditor(r));entries++;
         }
         for(StorageAreas.Area area:StorageAreas.unconfigured(stock,layouts,null)){
             rackPickerRow(list,picker,area.rack.isEmpty()?"Ohne Lagerplatz":area.rack,area.cellar+" · "+area.count+" Flaschen"+(area.rack.isEmpty()?"":" · "+area.bins.size()+" Fächer / Plätze"),0,0,()->areaView(area.cellar,area.rack),null);entries++;
@@ -1413,8 +1415,145 @@ public final class MainActivity extends Activity {
             }catch(Exception e){error(e.getMessage());}
         }));dialog.show();
     }
+    private void rackEditor(RackLayout original){new RackEditor(original).show();}
+    /** Local draft of a physical layout. Only Save updates the rack row; stock is never edited here. */
+    private final class RackEditor {
+        final RackLayout original;
+        RackLayout draft;
+        final ArrayDeque<RackLayout> undo=new ArrayDeque<>();
+        AlertDialog dialog;
+        LinearLayout panel;
+        RackEditor(RackLayout original){this.original=original;this.draft=original;}
+        void show(){
+            panel=vertical();panel.setBackgroundColor(BG);panel.setPadding(dp(14),dp(10),dp(14),dp(12));
+            dialog=new AlertDialog.Builder(MainActivity.this).setView(panel).setCancelable(false).create();
+            render();dialog.show();dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));dialog.getWindow().setLayout(-1,-1);
+        }
+        void update(RackLayout updated){
+            updated.requirePreserves(original);undo.push(draft);draft=updated;render();
+        }
+        void cancel(){
+            Runnable close=()->{dialog.dismiss();rackView(original);};
+            if(undo.isEmpty()){close.run();return;}
+            new AlertDialog.Builder(MainActivity.this).setTitle("Änderungen verwerfen?")
+                .setMessage("Das bisherige Regal und alle Flaschen bleiben unverändert.")
+                .setNegativeButton("Weiter bearbeiten",null).setPositiveButton("Verwerfen",(d,w)->close.run()).show();
+        }
+        void confirm(){
+            if(undo.isEmpty()){dialog.dismiss();rackView(original);return;}
+            new AlertDialog.Builder(MainActivity.this).setTitle("Regaländerung speichern?")
+                .setMessage(original.capacity+" bisherige + "+(draft.capacity-original.capacity)+" neue Plätze = "+draft.capacity+" Plätze. Bestehende Platznamen, Fotos und Flaschen bleiben unverändert. Verschobene Rasterbereiche müssen der physischen Anordnung entsprechen.")
+                .setNegativeButton("Prüfen",null).setPositiveButton("Speichern",(d,w)->{
+                    try{db.saveEditedRack(original,draft);dialog.dismiss();home();rackView(draft);}
+                    catch(Exception e){error(e.getMessage());}
+                }).show();
+        }
+        void render(){
+            panel.removeAllViews();
+            pair(panel,button("Abbrechen",false,this::cancel),button("Speichern",true,this::confirm));
+            gap(panel,7);panel.addView(label(original.rack+" bearbeiten",22,INK,true));
+            panel.addView(label(original.cellar+" · "+draft.capacity+" Plätze (+ "+(draft.capacity-original.capacity)+")",13,MUTED,false));
+            gap(panel,7);
+            pair(panel,button("＋ Bereich",true,this::chooseAdd),button("Bereich verschieben",false,this::moveDialog));
+            gap(panel,5);
+            Button undoButton=button("Rückgängig",false,()->{if(!undo.isEmpty()){draft=undo.pop();render();}});
+            undoButton.setEnabled(!undo.isEmpty());
+            TextView legend=label("Grün = neu · Dunkel = belegt · Violett = gross",12,MUTED,false);legend.setMaxLines(2);
+            LinearLayout legendRow=horizontal();legendRow.setGravity(Gravity.CENTER_VERTICAL);
+            legendRow.addView(legend,new LinearLayout.LayoutParams(0,-2,1));legendRow.addView(undoButton,new LinearLayout.LayoutParams(dp(124),dp(42)));panel.addView(legendRow);
+            LinearLayout grid=vertical();grid.setPadding(dp(5),dp(5),dp(5),dp(5));grid.setBackground(rounded(RACK_INK,10));
+            RackLayout layout=draft;Bottle[] occupied=layout.occupied(db.list());
+            LinearLayout header=horizontal();grid.addView(header);
+            header.addView(label("",10,WHITE,true),new LinearLayout.LayoutParams(dp(28),dp(24)));
+            for(int c=0;c<layout.cols;c++){TextView h=label(str(c+1),10,WHITE,true);h.setGravity(Gravity.CENTER);header.addView(h,new LinearLayout.LayoutParams(dp(76),dp(24)));}
+            for(int r=0;r<layout.rows;r++){
+                LinearLayout row=horizontal();grid.addView(row);TextView h=label(str(r+1),11,WHITE,true);h.setGravity(Gravity.CENTER);row.addView(h,new LinearLayout.LayoutParams(dp(28),dp(46)));
+                for(int c=0;c<layout.cols;c++){
+                    int index=r*layout.cols+c;LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(76),dp(46));
+                    if(!layout.available(index)){row.addView(new View(MainActivity.this),lp);continue;}
+                    boolean fresh=original.index(layout.slot(index))<0;
+                    int fill=occupied[index]!=null?rackWineColor(occupied[index]):layout.reserved(index)?0xffded6e8:fresh?0xffc3ead3:0xffe8eae5;
+                    TextView cell=label(layout.slot(index),11,occupied[index]!=null?WHITE:INK,true);
+                    cell.setGravity(Gravity.CENTER);cell.setMaxLines(2);cell.setBackground(ripple(fill,4,RACK_INK));row.addView(cell,lp);
+                    if(fresh)cell.setOnClickListener(v->editPlace(index));
+                    else cell.setOnClickListener(v->Toast.makeText(MainActivity.this,layout.slot(index)+" bleibt unverändert",Toast.LENGTH_SHORT).show());
+                    cell.setContentDescription(layout.slot(index)+(fresh?" neu, bearbeiten":", bestehend"));
+                }
+            }
+            RackZoomViewport preview=new RackZoomViewport(MainActivity.this,grid);
+            panel.addView(preview,new LinearLayout.LayoutParams(-1,0,1));gap(panel,5);
+            LinearLayout tools=horizontal();tools.setGravity(Gravity.CENTER_VERTICAL);
+            TextView hint=label("Neue Plätze antippen · Rasterzahlen für Bereiche",12,MUTED,false);
+            tools.addView(hint,new LinearLayout.LayoutParams(0,-2,1));
+            tools.addView(button("−",false,()->preview.step(1f/1.35f)),new LinearLayout.LayoutParams(dp(42),dp(42)));
+            tools.addView(button("Einpassen",false,preview::fit),new LinearLayout.LayoutParams(dp(90),dp(42)));
+            tools.addView(button("+",false,()->preview.step(1.35f)),new LinearLayout.LayoutParams(dp(42),dp(42)));panel.addView(tools);
+            preview.post(()->preview.fit());
+        }
+        void chooseAdd(){
+            new AlertDialog.Builder(MainActivity.this).setTitle("Bereich hinzufügen")
+                .setItems(new String[]{"Gestell links","Gestell rechts","Oberbau über Spalten","Freie Rasterfläche"},(d,w)->addDialog(w))
+                .setNegativeButton("Abbrechen",null).show();
+        }
+        int integer(EditText field){return Integer.parseInt(val(field).trim());}
+        LinearLayout editBody(){LinearLayout b=vertical();b.setPadding(dp(20),dp(8),dp(20),dp(12));return b;}
+        ScrollView scroll(LinearLayout body){ScrollView sv=new ScrollView(MainActivity.this);sv.addView(body);return sv;}
+        void addDialog(int kind){
+            LinearLayout body=editBody();
+            final boolean above=kind==2,area=kind==3;
+            String title=kind==0?"Gestell links":kind==1?"Gestell rechts":above?"Oberbau hinzufügen":"Freie Rasterfläche";
+            body.addView(label(above?"Spalten gemäss Vorschau. Nur Spalten mit gleicher Oberkante auswählen.":area?"Rasterzeile und -spalte in der Vorschau wählen. Bestehende Plätze werden nicht überschrieben.":"Ein neues Gestell wird unten bündig ausgerichtet.",13,MUTED,false));
+            EditText startRow=area?field(body,"Erste Rasterzeile","1",InputType.TYPE_CLASS_NUMBER):null;
+            EditText startCol=(above||area)?field(body,"Erste Rasterspalte","1",InputType.TYPE_CLASS_NUMBER):null;
+            EditText rows=field(body,"Anzahl Reihen",above?"6":"11",InputType.TYPE_CLASS_NUMBER);
+            EditText cols=field(body,"Plätze pro Reihe",above?"4":"2",InputType.TYPE_CLASS_NUMBER);
+            EditText name=field(body,kind==1?"Präfix (leer = Reihe fortsetzen)":"Präfix",kind==0?"L-":kind==1?"":above?"O":"N-",InputType.TYPE_CLASS_TEXT);
+            CheckBox big=new CheckBox(MainActivity.this);big.setText("Unterste neue Reihe für Grossflaschen reservieren");big.setTextColor(INK);
+            if(!above){big.setChecked(kind<2&&draft.hasReserved());body.addView(big);}
+            body.addView(label("Anzahl Reihen × Plätze pro Reihe = neue Kapazität. Einzelne neue Plätze kannst du anschliessend entfernen oder umbenennen.",12,MUTED,false));
+            AlertDialog form=new AlertDialog.Builder(MainActivity.this).setTitle(title).setView(scroll(body)).setNegativeButton("Abbrechen",null).setPositiveButton("Vorschau",null).create();
+            form.setOnShowListener(d->form.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                try{
+                    int h=integer(rows),w=integer(cols);RackLayout next;
+                    if(above)next=draft.addAbove(integer(startCol)-1,w,h,val(name));
+                    else if(area)next=draft.addArea(integer(startRow)-1,integer(startCol)-1,h,w,val(name),big.isChecked());
+                    else next=draft.addSide(kind==0,h,w,val(name),big.isChecked());
+                    update(next);form.dismiss();
+                }catch(NumberFormatException e){error("Bitte gültige ganze Zahlen eingeben.");}
+                 catch(Exception e){error(e.getMessage());}
+            }));form.show();
+        }
+        void moveDialog(){
+            LinearLayout body=editBody();body.addView(label("Wähle einen rechteckigen Bereich anhand der Rasterzahlen. Die Lagerplatznamen bleiben erhalten. Nur verschieben, wenn auch das physische Gestell entsprechend angeordnet wird.",13,MUTED,false));
+            EditText fromRow=field(body,"Auswahl: erste Zeile","1",InputType.TYPE_CLASS_NUMBER);
+            EditText fromCol=field(body,"Auswahl: erste Spalte","1",InputType.TYPE_CLASS_NUMBER);
+            EditText rows=field(body,"Auswahl: Reihen",str(draft.rows),InputType.TYPE_CLASS_NUMBER);
+            EditText cols=field(body,"Auswahl: Spalten","4",InputType.TYPE_CLASS_NUMBER);
+            int signed=InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_SIGNED;
+            EditText toRow=field(body,"Ziel: erste Zeile","1",signed);
+            EditText toCol=field(body,"Ziel: erste Spalte",str(draft.cols+1),signed);
+            body.addView(label("0 bzw. negative Zielzahlen erweitern das Raster nach oben oder links.",12,MUTED,false));
+            AlertDialog form=new AlertDialog.Builder(MainActivity.this).setTitle("Bereich verschieben").setView(scroll(body)).setNegativeButton("Abbrechen",null).setPositiveButton("Vorschau",null).create();
+            form.setOnShowListener(d->form.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                try{update(draft.moveArea(integer(fromRow)-1,integer(fromCol)-1,integer(rows),integer(cols),integer(toRow)-1,integer(toCol)-1));form.dismiss();}
+                catch(NumberFormatException e){error("Bitte gültige ganze Zahlen eingeben.");}catch(Exception e){error(e.getMessage());}
+            }));form.show();
+        }
+        void editPlace(int pos){
+            if(!draft.available(pos)||original.index(draft.slot(pos))>=0)return;
+            LinearLayout body=editBody();EditText name=field(body,"Platzname",draft.slot(pos),InputType.TYPE_CLASS_TEXT);
+            CheckBox big=new CheckBox(MainActivity.this);big.setText("Für Grossflaschen reserviert");big.setChecked(draft.reserved(pos));body.addView(big);
+            AlertDialog form=new AlertDialog.Builder(MainActivity.this).setTitle("Neuer Platz").setView(body).setNegativeButton("Abbrechen",null).setNeutralButton("Entfernen",null).setPositiveButton("Übernehmen",null).create();
+            form.setOnShowListener(d->{
+                form.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{try{update(draft.editNew(pos,val(name),big.isChecked(),false,original));form.dismiss();}catch(Exception e){error(e.getMessage());}});
+                form.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{try{update(draft.editNew(pos,"",false,true,original));form.dismiss();}catch(Exception e){error(e.getMessage());}});
+            });form.show();
+        }
+    }
+
     private void rackConfig(RackLayout existing,boolean six){rackConfig(existing,six,false);}
     private void rackConfig(RackLayout existing,boolean six,boolean wall){
+        if(existing!=null){rackEditor(existing);return;}
         LinearLayout body=vertical();body.setPadding(dp(20),dp(8),dp(20),dp(8));ScrollView scroll=new ScrollView(this);scroll.addView(body);
         int text=InputType.TYPE_CLASS_TEXT,number=InputType.TYPE_CLASS_NUMBER;
         String defaultCellar=selectedCellar==null?cellarNames().first():selectedCellar;
@@ -1453,7 +1592,7 @@ public final class MainActivity extends Activity {
              catch(Exception e){error(e.getMessage());}
         }));dialog.show();
     }
-    private void rackView(RackLayout layout){rackView(layout,layout.mode==RackLayout.LETTER_ROW);}
+    private void rackView(RackLayout layout){rackView(layout,layout.custom||layout.mode==RackLayout.LETTER_ROW);}
     private void rackView(RackLayout layout,boolean compact){rackView(layout,compact,null,false,-1);}
     private void rackView(RackLayout layout,boolean compact,RackZoomViewport.Position position,boolean moving,int selected){
         rackView(layout,compact,position,moving,selected,-1);
@@ -1465,20 +1604,20 @@ public final class MainActivity extends Activity {
         LinearLayout top=horizontal();top.setGravity(android.view.Gravity.CENTER_VERTICAL);
         Button back=button("‹  Regale",false,()->{dialog.dismiss();rackMenu();});top.addView(back,new LinearLayout.LayoutParams(-2,dp(44)));
         View spacer=new View(this);top.addView(spacer,new LinearLayout.LayoutParams(0,1,1));
-        Button config=button("⋯",false,()->{dialog.dismiss();rackConfig(layout,false);});config.setContentDescription("Regal konfigurieren");top.addView(config,new LinearLayout.LayoutParams(dp(48),dp(44)));
+        Button config=button("⋯",false,()->{dialog.dismiss();rackEditor(layout);});config.setContentDescription("Regaleditor öffnen");top.addView(config,new LinearLayout.LayoutParams(dp(48),dp(44)));
         Button close=button("×",false,dialog::dismiss);close.setContentDescription("Regal schliessen");LinearLayout.LayoutParams closeParams=new LinearLayout.LayoutParams(dp(48),dp(44));closeParams.setMarginStart(dp(6));top.addView(close,closeParams);panel.addView(top);gap(panel,14);
         panel.addView(label(layout.cellar,13,MUTED,true));gap(panel,4);
         panel.addView(label(layout.rack,25,INK,true));gap(panel,8);
         int used=0;for(Bottle b:occupied)if(b!=null)used++;
-        panel.addView(label(used+" belegt  ·  "+(occupied.length-used)+" frei  ·  "+layout.rows+" × "+layout.cols,14,MUTED,false));gap(panel,7);
-        progressBar(panel,used,occupied.length,WINE,5);gap(panel,12);
+        panel.addView(label(used+" belegt  ·  "+(layout.capacity-used)+" frei  ·  "+layout.capacity+" Plätze",14,MUTED,false));gap(panel,7);
+        progressBar(panel,used,layout.capacity,WINE,5);gap(panel,12);
         int free=layout.firstFree(stock);
         Button nextButton=free<0?null:button("＋  "+layout.slot(free)+" befüllen",true,()->{});
         Button manual=button("Platz eingeben",false,()->{});
         if(nextButton!=null)pair(panel,nextButton,manual);
         else panel.addView(manual,new LinearLayout.LayoutParams(-1,dp(48)));
         gap(panel,7);
-        Button viewMode=layout.mode==RackLayout.LETTER_ROW?button(compact?"Etikettenansicht":"Platzansicht",false,()->{}):null;
+        Button viewMode=(layout.custom||layout.mode==RackLayout.LETTER_ROW)?button(compact?"Etikettenansicht":"Platzansicht",false,()->{}):null;
         Button moveMode=button("Verschieben",false,()->{});
         if(viewMode!=null)pair(panel,viewMode,moveMode);
         else panel.addView(moveMode,new LinearLayout.LayoutParams(-1,dp(48)));
@@ -1490,7 +1629,7 @@ public final class MainActivity extends Activity {
         viewport.setBackground(surface(WHITE,12,LINE));
         panel.addView(viewport,new LinearLayout.LayoutParams(-1,0,1));gap(panel,8);
         LinearLayout bottom=horizontal();bottom.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        TextView legend=label("● Belegt   + Frei"+(layout.moduleOrder()?"\nL: Grossflaschen":""),12,MUTED,false);
+        TextView legend=label("● Belegt   + Frei"+(layout.hasReserved()?"\nViolett: Grossflaschen":""),12,MUTED,false);
         bottom.addView(legend,new LinearLayout.LayoutParams(0,-2,1));
         Button minus=button("−",false,()->viewport.step(1f/1.35f));minus.setContentDescription("Regal verkleinern");
         Button reset=button("100 %",false,viewport::fit);reset.setContentDescription("Gesamtes Regal einpassen");
@@ -1507,21 +1646,22 @@ public final class MainActivity extends Activity {
         ArrayList<ImageView> thumbnailViews=new ArrayList<>();ArrayList<Long> thumbnailIds=new ArrayList<>();
         if(compact){
             grid.setBackground(rounded(RACK_INK,12));
-            int width=48; // readable, finger-sized compartments; pan or zoom for the full wall
+            int width=layout.custom?72:48; // preserve full address labels for custom geometry
             LinearLayout header=horizontal();grid.addView(header);
             header.addView(label("",11,WHITE,true),new LinearLayout.LayoutParams(dp(27),dp(27)));
             for(int col=0;col<layout.cols;col++){
                 TextView c=label(String.format(Locale.ROOT,"%02d",col+1),9,WHITE,true);c.setGravity(android.view.Gravity.CENTER);
-                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(width),dp(27));if(col>0&&col%4==0)lp.setMarginStart(dp(2));header.addView(c,lp);
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(width),dp(27));if(layout.moduleOrder()&&col>0&&col%4==0)lp.setMarginStart(dp(2));header.addView(c,lp);
             }
             for(int row=0;row<layout.rows;row++){
-                LinearLayout line=horizontal();grid.addView(line);TextView letter=label(String.valueOf((char)('A'+row)),13,WHITE,true);letter.setGravity(android.view.Gravity.CENTER);
+                LinearLayout line=horizontal();grid.addView(line);TextView letter=label(layout.custom?str(row+1):String.valueOf((char)('A'+row)),13,WHITE,true);letter.setGravity(android.view.Gravity.CENTER);
                 line.addView(letter,new LinearLayout.LayoutParams(dp(27),dp(48)));
                 for(int col=0;col<layout.cols;col++){
                     final int i=row*layout.cols+col;Bottle b=occupied[i];
-                    TextView cell=label(layout.slot(i).replace("-","")+"\n"+(b==null?"+":"●"),11,b==null?0xff49554b:WHITE,true);cell.setMaxLines(2);
+                    if(!layout.available(i)){line.addView(new View(this),new LinearLayout.LayoutParams(dp(width),dp(48)));continue;}
+                    TextView cell=label((layout.custom?layout.slot(i):layout.slot(i).replace("-",""))+"\n"+(b==null?"+":"●"),11,b==null?0xff49554b:WHITE,true);cell.setMaxLines(2);
                     cell.setGravity(android.view.Gravity.CENTER);int fill=b==null?(layout.reserved(i)?0xffded6e8:0xffe8eae5):rackWineColor(b);cell.setBackground(ripple(fill,5,RACK_INK));
-                    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(width),dp(48));if(col>0&&col%4==0)lp.setMarginStart(dp(2));line.addView(cell,lp);
+                    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(width),dp(48));if(layout.moduleOrder()&&col>0&&col%4==0)lp.setMarginStart(dp(2));line.addView(cell,lp);
                     move.bind(cell,i);
                 }
             }
@@ -1530,6 +1670,7 @@ public final class MainActivity extends Activity {
             LinearLayout line=horizontal();grid.addView(line);
             for(int col=0;col<layout.cols;col++){
                 int i=row*layout.cols+col;Bottle b=occupied[i];
+                if(!layout.available(i)){LinearLayout.LayoutParams hole=new LinearLayout.LayoutParams(dp(106),dp(125));hole.setMargins(dp(2),dp(2),dp(2),dp(2));line.addView(new View(this),hole);continue;}
                 LinearLayout cell=vertical();cell.setPadding(dp(4),dp(4),dp(4),dp(4));cell.setGravity(android.view.Gravity.CENTER);
                 cell.setBackground(ripple(b==null?0xffe8eae5:WHITE,8,b==null?0xffd7dcd4:LINE));
                 TextView addr=label(layout.slot(i),12,MUTED,true);addr.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);cell.addView(addr);
@@ -1657,7 +1798,7 @@ public final class MainActivity extends Activity {
             if(b!=null){Toast.makeText(MainActivity.this,"Zielplatz belegt. Bitte einen freien Platz wählen.",Toast.LENGTH_SHORT).show();return;}
             final int from=source;final Bottle chosen=occupied[from];
             try{layout.visualMoveTarget(chosen.id,from,i,db.list());}catch(Exception e){error(e.getMessage());return;}
-            String warning=layout.reserved(i)?"\n\nReihe L ist für Grossflaschen reserviert.":"";
+            String warning=layout.reserved(i)?"\n\nDieser Platz ist für Grossflaschen reserviert.":"";
             new AlertDialog.Builder(MainActivity.this).setTitle("Flasche verschieben?")
                 .setMessage(chosen.name+(chosen.vintage==null?"":" "+chosen.vintage)+"\n"+layout.slot(from)+" → "+layout.slot(i)+warning)
                 .setNegativeButton("Abbrechen",null).setPositiveButton("Verschieben",(d,w)->{
@@ -1710,7 +1851,7 @@ public final class MainActivity extends Activity {
     private interface SlotChoice {void choose(int index);}
     private void chooseSlot(RackLayout layout,String initial,SlotChoice action){
         LinearLayout body=vertical();body.setPadding(dp(20),dp(8),dp(20),dp(8));
-        List<String> free=new ArrayList<>();Bottle[] occupied=layout.occupied(db.list());for(int i=0;i<occupied.length;i++)if(occupied[i]==null)free.add(layout.slot(i));
+        List<String> free=new ArrayList<>();Bottle[] occupied=layout.occupied(db.list());for(int i=0;i<occupied.length;i++)if(layout.available(i)&&occupied[i]==null)free.add(layout.slot(i));
         EditText input=proposalSuggest(body,"Freier Platz (z. B. A01)",initial,free);
         input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         input.selectAll();
@@ -2378,7 +2519,7 @@ public final class MainActivity extends Activity {
         RackLayout layout=findRack(b.cellar,b.rack);
         if(layout!=null&&!b.sharedSlot){
             int i=layout.findBottle(b.id,actualStock);
-            if(i>=0){rackView(layout,layout.mode==RackLayout.LETTER_ROW,null,false,-1,i);return;}
+            if(i>=0){rackView(layout,layout.custom||layout.mode==RackLayout.LETTER_ROW,null,false,-1,i);return;}
         }
         new AlertDialog.Builder(this).setTitle(b.name+(b.vintage==null?"":" · "+b.vintage))
             .setMessage(b.cellar+"\n"+(b.rack.isEmpty()?"Kein Lagerplatz zugewiesen":b.rack+" / "+b.slot))
@@ -2918,8 +3059,8 @@ public final class MainActivity extends Activity {
         int next=layout.serialNext(db.list(),index);
         if(next<0){
             home();
-            Toast.makeText(this,layout.mode==RackLayout.LETTER_ROW&&layout.rows==12&&!layout.reserved(index)?
-                "Foto gespeichert. Keine weiteren normalen Plätze in dieser Reihenfolge; L bleibt für Grossflaschen frei.":"Foto gespeichert. Keine weiteren freien Plätze in dieser Reihenfolge.",Toast.LENGTH_LONG).show();
+            Toast.makeText(this,layout.hasReserved()&&!layout.reserved(index)?
+                "Foto gespeichert. Keine weiteren normalen Plätze in dieser Reihenfolge; Grossflaschenplätze bleiben frei.":"Foto gespeichert. Keine weiteren freien Plätze in dieser Reihenfolge.",Toast.LENGTH_LONG).show();
             return;
         }
         Bottle fresh=new Bottle();fresh.cellar=cellar;fresh.rack=rack;fresh.slot=layout.slot(next);

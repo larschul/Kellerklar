@@ -125,15 +125,15 @@ rejected(lambda:db.execute("UPDATE bottles SET cellar='Mein Keller',cellarKey='m
 print("SQLite: cellar-scoped location uniqueness, shared compartment and moving conflicts passed.")
 
 # Configured racks are unique per cellar; critic review data is independent of notes.
-db.execute("INSERT INTO rack_layouts VALUES(?,?,?,?,?,?,?,?)",("Home","A","home","a",6,8,"A-",0))
-db.execute("INSERT INTO rack_layouts VALUES(?,?,?,?,?,?,?,?)",("Other","A","other","a",6,8,"A-",0))
-rejected(lambda:db.execute("INSERT INTO rack_layouts VALUES(?,?,?,?,?,?,?,?)",("HOME","a","home","a",6,8,"A-",0)))
+db.execute("INSERT INTO rack_layouts(cellar,rack,cellarKey,rackKey,rows,cols,prefix,coordinate) VALUES(?,?,?,?,?,?,?,?)",("Home","A","home","a",6,8,"A-",0))
+db.execute("INSERT INTO rack_layouts(cellar,rack,cellarKey,rackKey,rows,cols,prefix,coordinate) VALUES(?,?,?,?,?,?,?,?)",("Other","A","other","a",6,8,"A-",0))
+rejected(lambda:db.execute("INSERT INTO rack_layouts(cellar,rack,cellarKey,rackKey,rows,cols,prefix,coordinate) VALUES(?,?,?,?,?,?,?,?)",("HOME","a","home","a",6,8,"A-",0)))
 db.execute("UPDATE bottles SET criticReviews=? WHERE id=?",('[{"critic":"Example"}]',c))
 assert db.execute("SELECT notes,criticReviews FROM bottles WHERE id=?",(c,)).fetchone()==("",'[{"critic":"Example"}]')
 print("SQLite: rack settings scoped by cellar, separate critic metadata passed.")
 
 # Lettered wall preserves the numbering mode in the existing integer column.
-db.execute("INSERT INTO rack_layouts VALUES(?,?,?,?,?,?,?,?)",("Home","Einzelflaschen","home","einzelflaschen",12,24,"",2))
+db.execute("INSERT INTO rack_layouts(cellar,rack,cellarKey,rackKey,rows,cols,prefix,coordinate) VALUES(?,?,?,?,?,?,?,?)",("Home","Einzelflaschen","home","einzelflaschen",12,24,"",2))
 assert db.execute("SELECT rows,cols,prefix,coordinate FROM rack_layouts WHERE rack='Einzelflaschen'").fetchone()==(12,24,"",2)
 a=add_cellar(db,"Home","Einzelflaschen","A-24")
 b=add_cellar(db,"Home","Einzelflaschen","B-01")
@@ -299,3 +299,23 @@ assert v8.execute("UPDATE bottles SET photo=? WHERE id=? AND consumed=0 AND (pho
 assert v8.execute("UPDATE bottles SET photo=? WHERE id=? AND consumed=0 AND (photo IS NULL OR length(photo)=0)",(b"other",missing)).rowcount==0
 assert v8.execute("SELECT photo FROM bottles WHERE id=?",(missing,)).fetchone()==(b"label",)
 print("SQLite: v8→v9 migration preserves data, withdrawal metadata and photo-copy guards verified.")
+
+
+# v9 → v10: geometry is strictly additive, legacy dimensions and actual bottle addresses survive.
+v9=sqlite3.connect(":memory:")
+for statement in creation:
+    if "CREATE TABLE IF NOT EXISTS rack_layouts" in statement:
+        statement=statement.replace(", geometry TEXT NOT NULL DEFAULT ''","")
+    v9.execute(statement)
+v9.execute("INSERT INTO rack_layouts VALUES(?,?,?,?,?,?,?,?)",("Home","Wall","home","wall",12,24,"",2))
+old_wine=add(v9,"Wall","A01",vintage=2023)
+v9.execute("UPDATE bottles SET cellar='Home',cellarKey='home',photo=? WHERE id=?",(b"label",old_wine))
+before_rack=v9.execute("SELECT * FROM rack_layouts").fetchone()
+before_bottles=v9.execute("SELECT * FROM bottles").fetchall()
+v9.execute(next(x for x in migration if "ALTER TABLE rack_layouts ADD COLUMN geometry" in x))
+assert v9.execute("SELECT * FROM rack_layouts").fetchone()==before_rack+("",)
+assert v9.execute("SELECT * FROM bottles").fetchall()==before_bottles
+v9.execute("UPDATE rack_layouts SET rows=17,cols=28,geometry=? WHERE cellarKey='home' AND rackKey='wall'",("0\t0\tA-01",))
+assert v9.execute("SELECT * FROM bottles").fetchall()==before_bottles
+assert v9.execute("SELECT geometry FROM rack_layouts").fetchone()[0]=="0\t0\tA-01"
+print("SQLite: v9→v10 geometry-only migration and layout writes preserve all bottle records and label photos.")

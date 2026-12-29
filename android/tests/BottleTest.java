@@ -248,6 +248,44 @@ public final class BottleTest {
         check(wall.index("l-24")==287&&wall.index("A-25")==-1&&wall.index("M-01")==-1);
         check(wall.startIndex("A-24",2)==23);check(wall.slot(wall.startIndex("A-24",2)+1).equals("B-01"));
         invalid(()->wall.startIndex("L-24",2));invalid(()->new RackLayout("Home","Invalid",27,4,"",RackLayout.LETTER_ROW));
+        // Editable physical layout: a narrower new module, right continuation and irregular upper rows.
+        RackLayout left=wall.addSide(true,11,2,"L-",true);
+        check(left.capacity==310&&left.rows==12&&left.cols==26);
+        check(!left.available(0)&&left.index("A01")==2&&left.index("L-A-01")==26);
+        check(left.reserved(left.index("L-24"))&&left.reserved(left.index("L-K-02")));
+        left.requirePreserves(wall);
+        RackLayout right=left.addSide(false,11,2,"",true);
+        check(right.capacity==332&&right.index("B-25")>=0&&right.index("L-26")>=0);
+        check(right.reserved(right.index("L-26")));
+        RackLayout upper=right.addAbove(2,4,6,"O");
+        check(upper.capacity==356&&upper.rows==18&&upper.cols==28);
+        check(upper.index("O1-03")>=0&&upper.index("O6-06")>=0);
+        RackLayout extraUpper=upper.addAbove(2,4,2,"O");
+        check(extraUpper.capacity==upper.capacity+8&&extraUpper.index("O7-03")>=0&&extraUpper.index("O8-06")>=0);
+        extraUpper.requirePreserves(upper);
+        check(!upper.available(0));
+        RackLayout cut=upper.editNew(upper.index("O6-03"),"",false,true,wall)
+                            .editNew(upper.index("O6-04"),"",false,true,wall);
+        check(cut.capacity==354&&cut.index("O6-03")<0);
+        RackLayout renamed=cut.editNew(cut.index("O6-05"),"O-Spezial",true,false,wall);
+        check(renamed.reserved(renamed.index("O-Spezial"))&&renamed.index("O6-05")==-1);
+        invalid(()->renamed.editNew(renamed.index("A-01"),"NEU",false,false,wall));
+        invalid(()->renamed.editNew(renamed.index("O-Spezial"),"A01",true,false,wall));
+        invalid(()->renamed.addAbove(0,4,2,"X")); // unequal upper edges
+        invalid(()->renamed.addArea(6,2,1,1,"X-",false)); // overlapping occupied geometry
+        RackLayout moved=renamed.moveArea(6,2,12,4,6,28);
+        moved.requirePreserves(wall);
+        check(moved.capacity==renamed.capacity&&moved.index("A01")!=renamed.index("A01"));
+        check(moved.reserved(moved.index("L-01")));
+        RackLayout restored=new RackLayout(moved.cellar,moved.rack,moved.rows,moved.cols,moved.prefix,moved.mode,moved.geometry());
+        check(moved.sameLayout(restored));
+        check(restored.slot(restored.batchIndices("A-03",4)[2]).equals("B-01"));
+        check(restored.slot(restored.firstFree(java.util.Collections.emptyList())).equals("A-01"));
+        Bottle placed=new Bottle();placed.id=900;placed.name="Bestand";placed.cellar="Home";placed.rack="Einzelflaschen";placed.slot="A01";
+        check(restored.findBottle(900,java.util.Collections.singletonList(placed))==restored.index("A-01"));
+        check(placed.slot.equals("A01"));
+        invalid(()->restored.visualMoveTarget(900,restored.index("A01"),0,java.util.Collections.singletonList(placed)));
+        invalid(()->new RackLayout(moved.cellar,moved.rack,moved.rows,moved.cols,moved.prefix,moved.mode,"-"));
         // Visual relocation uses fixed coordinates and current stock, not the old screen snapshot.
         Bottle movingBottle=new Bottle();movingBottle.id=42;movingBottle.cellar="Home";movingBottle.rack="Einzelflaschen";movingBottle.slot="A01";movingBottle.bottleMl=750;
         Bottle blocked=new Bottle();blocked.id=43;blocked.cellar="Home";blocked.rack="Einzelflaschen";blocked.slot="B-02";

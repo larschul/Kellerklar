@@ -23,14 +23,14 @@ final class CellarDb extends SQLiteOpenHelper {
     static final String[] EXTRA_FIELDS = {"country","region","grapes","wineType"};
     static final String[] MARKET_FIELDS={"bottleMl","marketLowCents","marketValueCents","marketSource","marketAsOf"};
     static final String[] FIELDS = {"producer","name","vintage","rack","slot","drinkFrom","drinkUntil","peakFrom","peakUntil","priceCents","notes","consumed","country","region","grapes","wineType","sharedSlot","bottleMl","marketLowCents","marketValueCents","marketSource","marketAsOf","cellar","criticReviews","wineSource","purchaseSource","removedReason","removedOn","removedNote","removedRating"};
-    CellarDb(Context context) { super(context, "kellerklar.db", null, 9); }
+    CellarDb(Context context) { super(context, "kellerklar.db", null, 10); }
 
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE bottles (id INTEGER PRIMARY KEY, producer TEXT NOT NULL, name TEXT NOT NULL, vintage INTEGER, rack TEXT NOT NULL, slot TEXT NOT NULL, rackKey TEXT NOT NULL, slotKey TEXT NOT NULL, drinkFrom INTEGER, drinkUntil INTEGER, peakFrom INTEGER, peakUntil INTEGER, priceCents INTEGER, notes TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0 CHECK(consumed IN (0,1)), photo BLOB, country TEXT NOT NULL DEFAULT '', region TEXT NOT NULL DEFAULT '', grapes TEXT NOT NULL DEFAULT '', wineType TEXT NOT NULL DEFAULT '', sharedSlot INTEGER NOT NULL DEFAULT 0 CHECK(sharedSlot IN (0,1)), bottleMl INTEGER, marketLowCents INTEGER, marketValueCents INTEGER, marketSource TEXT NOT NULL DEFAULT '', marketAsOf TEXT NOT NULL DEFAULT '', cellar TEXT NOT NULL DEFAULT 'Mein Keller', cellarKey TEXT NOT NULL DEFAULT 'mein keller', criticReviews TEXT NOT NULL DEFAULT '[]', wineSource TEXT NOT NULL DEFAULT '', purchaseSource TEXT NOT NULL DEFAULT '', removedReason TEXT NOT NULL DEFAULT '', removedOn TEXT NOT NULL DEFAULT '', removedNote TEXT NOT NULL DEFAULT '', removedRating INTEGER)");
         createLocationRules(db);createRackTable(db);createPhysicalRackTable(db);
     }
     private void createRackTable(SQLiteDatabase db){
-        db.execSQL("CREATE TABLE IF NOT EXISTS rack_layouts (cellar TEXT NOT NULL, rack TEXT NOT NULL, cellarKey TEXT NOT NULL, rackKey TEXT NOT NULL, rows INTEGER NOT NULL, cols INTEGER NOT NULL, prefix TEXT NOT NULL, coordinate INTEGER NOT NULL, PRIMARY KEY(cellarKey,rackKey))");
+        db.execSQL("CREATE TABLE IF NOT EXISTS rack_layouts (cellar TEXT NOT NULL, rack TEXT NOT NULL, cellarKey TEXT NOT NULL, rackKey TEXT NOT NULL, rows INTEGER NOT NULL, cols INTEGER NOT NULL, prefix TEXT NOT NULL, coordinate INTEGER NOT NULL, geometry TEXT NOT NULL DEFAULT '', PRIMARY KEY(cellarKey,rackKey))");
     }
     private void createPhysicalRackTable(SQLiteDatabase db){
         db.execSQL("CREATE TABLE IF NOT EXISTS physical_rack_views (name TEXT NOT NULL, nameKey TEXT PRIMARY KEY NOT NULL, rows INTEGER NOT NULL, cols INTEGER NOT NULL, mode INTEGER NOT NULL, firstNumber INTEGER NOT NULL, links TEXT NOT NULL)");
@@ -42,7 +42,7 @@ final class CellarDb extends SQLiteOpenHelper {
         db.execSQL("CREATE TRIGGER prevent_mixed_location_update BEFORE UPDATE ON bottles WHEN NEW.consumed=0 AND NEW.rackKey<>'' AND NEW.slotKey<>'' AND EXISTS (SELECT 1 FROM bottles WHERE id<>OLD.id AND consumed=0 AND cellarKey=NEW.cellarKey AND rackKey=NEW.rackKey AND slotKey=NEW.slotKey AND sharedSlot<>NEW.sharedSlot) BEGIN SELECT RAISE(ABORT,'Conflicting location type'); END");
     }
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        if(newVersion!=9||oldVersion<1||oldVersion>8)throw new IllegalStateException("Missing migration; data not deleted.");
+        if(newVersion!=10||oldVersion<1||oldVersion>9)throw new IllegalStateException("Missing migration; data not deleted.");
         if(oldVersion<7){
         if (oldVersion == 1) {
             db.execSQL("ALTER TABLE bottles ADD COLUMN country TEXT NOT NULL DEFAULT ''");
@@ -74,11 +74,14 @@ final class CellarDb extends SQLiteOpenHelper {
         db.execSQL("ALTER TABLE bottles ADD COLUMN wineSource TEXT NOT NULL DEFAULT ''");
         }
         if(oldVersion<8)createPhysicalRackTable(db);
+        if(oldVersion<9){
         db.execSQL("ALTER TABLE bottles ADD COLUMN purchaseSource TEXT NOT NULL DEFAULT ''");
         db.execSQL("ALTER TABLE bottles ADD COLUMN removedReason TEXT NOT NULL DEFAULT ''");
         db.execSQL("ALTER TABLE bottles ADD COLUMN removedOn TEXT NOT NULL DEFAULT ''");
         db.execSQL("ALTER TABLE bottles ADD COLUMN removedNote TEXT NOT NULL DEFAULT ''");
         db.execSQL("ALTER TABLE bottles ADD COLUMN removedRating INTEGER");
+        }
+        if(oldVersion>=6)db.execSQL("ALTER TABLE rack_layouts ADD COLUMN geometry TEXT NOT NULL DEFAULT ''");
     }
 
     private static ContentValues values(Bottle b) {
@@ -133,6 +136,11 @@ final class CellarDb extends SQLiteOpenHelper {
             for(int j=0;j<batches.size();j++){
                 RackLayout layout=assigned[j];Bottle incoming=batches.get(j);
                 if(layout==null||incoming.consumed)continue;
+                if(incoming.bottleMl!=null&&incoming.bottleMl<=750)for(int planned:positions[j])if(layout.reserved(planned)){
+                    boolean unchanged=false;
+                    for(Bottle existing:stock)if(existing.id==incoming.id&&layout.contains(existing)&&layout.index(existing.slot)==planned)unchanged=true;
+                    if(!unchanged)throw new IllegalArgumentException("Dieser Platz ist für Grossflaschen reserviert.");
+                }
                 for(Bottle existing:stock)if(existing.id!=incoming.id&&layout.contains(existing)){
                     int pos=layout.index(existing.slot);
                     for(int planned:positions[j])if(pos==planned)
@@ -250,7 +258,7 @@ final class CellarDb extends SQLiteOpenHelper {
     private static ContentValues rackValues(RackLayout r){
         ContentValues v=new ContentValues();v.put("cellar",r.cellar);v.put("rack",r.rack);
         v.put("cellarKey",Bottle.normalize(r.cellar));v.put("rackKey",Bottle.normalize(r.rack));
-        v.put("rows",r.rows);v.put("cols",r.cols);v.put("prefix",r.prefix);v.put("coordinate",r.mode);return v;
+        v.put("rows",r.rows);v.put("cols",r.cols);v.put("prefix",r.prefix);v.put("coordinate",r.mode);v.put("geometry",r.geometry());return v;
     }
     void saveRacks(List<RackLayout> racks){
         SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
@@ -263,8 +271,30 @@ final class CellarDb extends SQLiteOpenHelper {
     List<RackLayout> racks(){
         ArrayList<RackLayout> result=new ArrayList<>();
         try(Cursor c=getReadableDatabase().query("rack_layouts",null,null,null,null,null,"cellar COLLATE NOCASE,rack COLLATE NOCASE")){
-            while(c.moveToNext())result.add(new RackLayout(string(c,"cellar"),string(c,"rack"),integer(c,"rows"),integer(c,"cols"),string(c,"prefix"),integer(c,"coordinate")));
+            while(c.moveToNext())result.add(new RackLayout(string(c,"cellar"),string(c,"rack"),integer(c,"rows"),integer(c,"cols"),string(c,"prefix"),integer(c,"coordinate"),string(c,"geometry")));
         }return result;
+    }
+    /** Geometry-only update, with optimistic revision and active stock checks. Never writes bottles. */
+    void saveEditedRack(RackLayout original,RackLayout edited){
+        SQLiteDatabase sql=getWritableDatabase();sql.beginTransaction();
+        try{
+            RackLayout current=null;
+            for(RackLayout r:racks())if(Bottle.matchesValue(r.cellar,original.cellar)&&Bottle.matchesValue(r.rack,original.rack)){current=r;break;}
+            if(!original.sameLayout(current))throw new IllegalStateException("Regal hat sich geändert. Bitte Editor neu öffnen.");
+            edited.requirePreserves(original);
+            validateRackStock(edited,list());
+            if(sql.update("rack_layouts",rackValues(edited),"cellarKey=? AND rackKey=?",new String[]{Bottle.normalize(original.cellar),Bottle.normalize(original.rack)})!=1)
+                throw new IllegalStateException("Regal nicht gespeichert.");
+            sql.setTransactionSuccessful();
+        }finally{sql.endTransaction();}
+    }
+    private static void validateRackStock(RackLayout layout,List<Bottle> stock){
+        HashSet<Integer> positions=new HashSet<>();
+        for(Bottle b:stock)if(layout.contains(b)){
+            int pos=layout.index(b.slot);
+            if(b.sharedSlot||pos<0||!positions.add(pos))
+                throw new IllegalArgumentException("Bestehenden Lagerplatz prüfen: "+b.slot+". Keine Regaländerung gespeichert.");
+        }
     }
     private static ContentValues physicalValues(PhysicalRack view){
         ContentValues values=new ContentValues();values.put("name",view.name);values.put("nameKey",Bottle.normalize(view.name));
@@ -479,9 +509,9 @@ final class CellarDb extends SQLiteOpenHelper {
         }
         return result;
     }
-    // Version 10 adds purchase source and optional withdrawal metadata; earlier backups remain readable.
+    // Version 11 includes stable, editable rack geometry; earlier backups remain readable.
     void exportBackup(Writer out) throws Exception {
-        out.write("{\"format\":\"kellerklar-local\",\"version\":10,\"bottles\":[");
+        out.write("{\"format\":\"kellerklar-local\",\"version\":11,\"bottles\":[");
         boolean first=true;
         for(Bottle b:list()) {
             ContentValues v=values(b); JSONObject row=new JSONObject();
@@ -493,7 +523,7 @@ final class CellarDb extends SQLiteOpenHelper {
         out.write("],\"racks\":[");
         first=true;for(RackLayout r:racks()){
             JSONObject row=new JSONObject();ContentValues v=rackValues(r);
-            for(String k:new String[]{"cellar","rack","rows","cols","prefix","coordinate"})row.put(k,v.get(k));
+            for(String k:new String[]{"cellar","rack","rows","cols","prefix","coordinate","geometry"})row.put(k,v.get(k));
             if(!first)out.write(",");out.write(row.toString());first=false;
         }
         out.write("],\"physicalRacks\":[");
@@ -560,7 +590,7 @@ final class CellarDb extends SQLiteOpenHelper {
         SQLiteDatabase db=getWritableDatabase(); db.beginTransaction();
         try (JsonReader data=new JsonReader(source)) {
             db.delete("bottles",null,null);db.delete("rack_layouts",null,null);db.delete("physical_rack_views",null,null);
-            String format=null; int version=-1,count=0; boolean rowsSeen=false, missingExtra=false, missingShared=false, missingMarket=false, missingCellar=false, missingCritics=false, missingSource=false, missingIntake=false, racksSeen=false, physicalSeen=false;
+            String format=null; int version=-1,count=0; boolean rowsSeen=false, missingExtra=false, missingShared=false, missingMarket=false, missingCellar=false, missingCritics=false, missingSource=false, missingIntake=false, racksSeen=false, physicalSeen=false, missingGeometry=false;
             HashSet<String> keys=new HashSet<>();
             data.beginObject();
             while(data.hasNext()){
@@ -616,7 +646,8 @@ final class CellarDb extends SQLiteOpenHelper {
                             row.put(k,data.nextString());
                         }data.endObject();
                         String mode=row.getString("coordinate");if(!mode.equals("0")&&!mode.equals("1")&&!mode.equals("2"))throw new IllegalArgumentException("Ungültige Regalnummerierung.");
-                        RackLayout r=new RackLayout(row.getString("cellar"),row.getString("rack"),row.getInt("rows"),row.getInt("cols"),row.getString("prefix"),Integer.parseInt(mode));
+                        missingGeometry|=!row.has("geometry");
+                        RackLayout r=new RackLayout(row.getString("cellar"),row.getString("rack"),row.getInt("rows"),row.getInt("cols"),row.getString("prefix"),Integer.parseInt(mode),row.optString("geometry",""));
                         db.insertOrThrow("rack_layouts",null,rackValues(r));
                     }data.endArray();break;
                 case "physicalRacks":
@@ -634,8 +665,10 @@ final class CellarDb extends SQLiteOpenHelper {
                 }
             }
             data.endObject();
-            if(data.peek()!=JsonToken.END_DOCUMENT||!rowsSeen||!"kellerklar-local".equals(format)||(version<1||version>10)||(version>=2&&missingExtra)||(version>=3&&missingShared)||(version>=4&&missingMarket)||(version>=5&&missingCellar)||(version>=6&&(missingCritics||!racksSeen))||(version>=7&&missingSource)||(version>=9&&!physicalSeen)||(version>=10&&missingIntake))
+            if(data.peek()!=JsonToken.END_DOCUMENT||!rowsSeen||!"kellerklar-local".equals(format)||(version<1||version>11)||(version>=2&&missingExtra)||(version>=3&&missingShared)||(version>=4&&missingMarket)||(version>=5&&missingCellar)||(version>=6&&(missingCritics||!racksSeen))||(version>=7&&missingSource)||(version>=9&&!physicalSeen)||(version>=10&&missingIntake)||(version>=11&&(!racksSeen||missingGeometry)))
                 throw new IllegalArgumentException("Kein unterstütztes oder vollständiges Kellerklar-Backup.");
+            List<Bottle> restored=list();
+            for(RackLayout layout:racks())if(layout.custom)validateRackStock(layout,restored);
             db.setTransactionSuccessful(); return count;
         } finally {db.endTransaction();}
     }

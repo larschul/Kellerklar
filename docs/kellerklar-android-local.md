@@ -156,3 +156,12 @@ die Datenbankmigration 7 → 8 erstellt nur eine neue Tabelle.
 - Zentraler Erfassungszugang, kompaktere Eingabe, Scan nach Kamera/Fotoauswahl mit bewusstem Foto-ohne-Scan-Modus. Offline-OCR bzw. bereits eingerichtete KI; kein neues kostenpflichtiges Modell.
 - Lokales Gedächtnis aus gespeicherten Weinidentitäten. Kontextuelle Vorschläge und bestätigte Ergänzungen in leere Felder; bei widersprüchlichen Daten keine automatische Übernahme. Jahrgang, Preis, Menge oder Lagerplatz werden nicht aus anderen Flaschen abgeleitet.
 - Alle konfigurierten und bestandsbasierten Regale sind unabhängig vom Kellerfilter sichtbar; Konfiguration direkt vom Regal aus erreichbar. Bestehende Regal- und Flaschendaten unverändert.
+
+
+### 0.31 Alpha – visueller Regaleditor
+
+- Einzelplatzregal öffnen und über Bearbeiten bzw. das Drei-Punkte-Menü den Regaleditor aufrufen.
+- Neue Gestelle links/rechts unten bündig anfügen, Oberbau über einen Spaltenbereich ergänzen, freie Rasterfläche füllen oder einen rechteckigen Bereich verschieben. Die Vorschau zeigt belegte, neue und reservierte Plätze sowie echte Lücken.
+- Neue Platznamen sind automatisch eindeutig oder können vor dem Speichern angepasst werden. Rechts folgt ein leeres Präfix der vorhandenen Zeilennummerierung; links sind eigene Präfixe möglich, beim Oberbau wird die Stufe von unten nach oben fortgesetzt. Rechteckige Erweiterungen lassen sich durch Entfernen einzelner neu angelegter Plätze an unregelmässige Geometrien anpassen.
+- Änderungen sind bis zum Speichern lokal und rückgängig machbar. Gespeicherte Adressen und deren Grossflaschenreservierung werden nicht umbenannt oder gelöscht; alle aktiven Flaschen samt Alias-Adressen werden vor dem Speichern geprüft. Das Verschieben der Rastergeometrie aktualisiert **keine** Flaschendaten; die neue Position muss der physischen Anordnung entsprechen.
+- Datenbank v10 erweitert v9 additiv um die Regalgeometrie; die vollständige Sicherung v11 enthält sie ebenfalls. Alte Rechtecklayouts und Sicherungen bleiben lesbar. Keine automatische Änderung der bestehenden Regalgrössen beim Update.

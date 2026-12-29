@@ -136,7 +136,7 @@ final class StorageAreas {
                 throw new IllegalArgumentException("Diese Flasche liegt bereits im Zielfach.");
             if(!shared)for(RackLayout layout:layouts)if(Bottle.matchesValue(layout.cellar,target.cellar)&&Bottle.matchesValue(layout.rack,target.rack)){
                 if(layout.reserved(layout.index(target.slot))&&actual.bottleMl!=null&&actual.bottleMl<=750)
-                    throw new IllegalArgumentException("Reihe L ist für Grossflaschen reserviert.");
+                    throw new IllegalArgumentException("Dieser Platz ist für Grossflaschen reserviert.");
             }
         }
         List<Long> targetIds=shared?binBottleIds(target.cellar,target.rack,target.slot,stock):java.util.Collections.emptyList();
