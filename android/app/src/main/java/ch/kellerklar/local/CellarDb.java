@@ -510,7 +510,8 @@ final class CellarDb extends SQLiteOpenHelper {
         return result;
     }
     // Version 11 includes stable, editable rack geometry; earlier backups remain readable.
-    void exportBackup(Writer out) throws Exception {
+    int exportBackup(Writer out) throws Exception {
+        int records=0;
         out.write("{\"format\":\"kellerklar-local\",\"version\":11,\"bottles\":[");
         boolean first=true;
         for(Bottle b:list()) {
@@ -518,7 +519,7 @@ final class CellarDb extends SQLiteOpenHelper {
             for(String f:FIELDS) row.put(f,v.get(f)==null?JSONObject.NULL:v.get(f));
             byte[] p=photo(b.id); if(p!=null) row.put("photo",Base64.encodeToString(p,Base64.NO_WRAP));
             if(!first) out.write(",");
-            out.write(row.toString()); first=false;
+            out.write(row.toString()); first=false; records++;
         }
         out.write("],\"racks\":[");
         first=true;for(RackLayout r:racks()){
@@ -533,19 +534,22 @@ final class CellarDb extends SQLiteOpenHelper {
             if(!first)out.write(",");out.write(row.toString());first=false;
         }
         out.write("]}");
+        return records;
     }
     private static String csv(String value) {
         String s=value==null?"":value;
         if(!s.isEmpty() && "=+-@\t\r".indexOf(s.charAt(0))>=0) s="'"+s;
         return "\""+s.replace("\"","\"\"")+"\"";
     }
-    void exportCsv(Writer out) throws Exception {
+    int exportCsv(Writer out) throws Exception {
+        int records=0;
         out.write("\ufeffProduzent;Wein;Jahrgang;Land;Region;Rebsorten;Weintyp;Keller;Regal;Platz;Platztyp;Status;Preis CHF;Flaschengrösse ml;Günstigster Angebotspreis CHF;Geschätzter Marktwert CHF;Preisquelle;Preisdatum;Trinkfenster von;Trinkfenster bis;Persönliches Fenster von;Persönliches Fenster bis;Notizen;Kritikerbewertungen;Weindatenquelle;Kaufquelle;Entnahmegrund;Entnahmedatum;Entnahmenotiz;Bewertung 1-5\r\n");
         for(Bottle b:list()) {
             String[] fields={b.producer,b.name,b.vintage==null?"":b.vintage.toString(),b.country,b.region,b.grapes,b.wineType,b.cellar,b.rack,b.slot,b.sharedSlot?"Grossfach":"Einzelplatz",b.consumed?"Getrunken":"Bestand",Bottle.price(b.priceCents),b.bottleMl==null?"":b.bottleMl.toString(),Bottle.price(b.marketLowCents),Bottle.price(b.marketValueCents),b.marketSource,b.marketAsOf,
                 b.drinkFrom==null?"":b.drinkFrom.toString(),b.drinkUntil==null?"":b.drinkUntil.toString(),b.peakFrom==null?"":b.peakFrom.toString(),b.peakUntil==null?"":b.peakUntil.toString(),b.notes,CriticReviews.display(b.criticReviews,true),b.wineSource,b.purchaseSource,b.removedReason,b.removedOn,b.removedNote,b.removedRating==null?"":b.removedRating.toString()};
-            for(int i=0;i<fields.length;i++){if(i!=0)out.write(";");out.write(csv(fields[i]));} out.write("\r\n");
+            for(int i=0;i<fields.length;i++){if(i!=0)out.write(";");out.write(csv(fields[i]));} out.write("\r\n"); records++;
         }
+        return records;
     }
     private static Integer optYear(JSONObject o,String k) throws Exception {
         if(o.isNull(k)) return null;

@@ -3545,46 +3545,143 @@ public final class MainActivity extends Activity {
     @Override public void onBackPressed() { if(editing)confirmBack();else if(morePage||!dashboard||statistics){dashboard=true;statistics=false;history=false;dashboardRack=null;home();}else super.onBackPressed(); }
     private void backupMenu() {
         new AlertDialog.Builder(this).setTitle("Lokale Datensicherung")
-          .setItems(new String[]{"Vollständiges Backup (JSON)","Excel-Liste (CSV, ohne Fotos)","Backup wiederherstellen"},(d,w)->{
-            if(w<2){
-                Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType(w==0?"application/json":"text/csv");i.addCategory(Intent.CATEGORY_OPENABLE);
+            .setItems(new String[]{"Vollständiges Backup (JSON)","Excel-Liste (CSV, ohne Fotos)","Backup wiederherstellen"},(d,w)->{
+                if(w<2)exportChoices(w==0?EXPORT:CSV);
+                else{
+                    Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);
+                    startActivityForResult(i,IMPORT);
+                }
+            }).setNegativeButton("Schliessen",null).show();
+    }
+    private void exportChoices(int request){
+        boolean downloads=android.os.Build.VERSION.SDK_INT>=29;
+        String title=request==EXPORT?"Backup mit Fotos":"Excel-Liste ohne Fotos";
+        String[] options=downloads?new String[]{"In Downloads speichern (empfohlen)","Anderen Speicherort auswählen","Datei teilen"}:
+            new String[]{"Speicherort auswählen","Datei teilen"};
+        new AlertDialog.Builder(this).setTitle(title+" – unverschlüsselt").setItems(options,(d,w)->{
+            if(downloads&&w==0)startExport(request,null,true,false);
+            else if(w==(downloads?1:0)){
+                Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType(request==EXPORT?"application/json":"text/csv");i.addCategory(Intent.CATEGORY_OPENABLE);
                 String stamp=new SimpleDateFormat("yyyyMMdd-HHmmss",Locale.ROOT).format(new Date());
-                i.putExtra(Intent.EXTRA_TITLE,"Kellerklar-"+stamp+(w==0?".json":".csv"));
-                new AlertDialog.Builder(this).setTitle(w==0?"Backup exportieren":"Liste exportieren").setMessage("Die Datei enthält private Daten unverschlüsselt. Bewahre sie ausserhalb der App sicher auf. "+(w==0?"JSON enthält auch Fotos und kann wiederhergestellt werden.":"CSV dient als zusätzliche lesbare Liste, nicht zur vollständigen Wiederherstellung."))
-                    .setNegativeButton("Abbrechen",null).setPositiveButton("Speicherort auswählen",(a,b)->startActivityForResult(i,w==0?EXPORT:CSV)).show();
-            }else{
-                Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,IMPORT);
-            }
-          }).setNegativeButton("Schliessen",null).show();
+                i.putExtra(Intent.EXTRA_TITLE,"Kellerklar-"+stamp+(request==EXPORT?".json":".csv"));
+                try{startActivityForResult(i,request);}catch(Exception e){error("Dateiauswahl nicht verfügbar. Nutze «Datei teilen».");}
+            }else startExport(request,null,false,true);
+        }).setNegativeButton("Abbrechen",null).show();
+    }
+    private String exportSummary(BackupExport.Prepared export){
+        return export.records+" Flaschendatensätze (inkl. Archiv) · "+
+            android.text.format.Formatter.formatFileSize(this,export.bytes);
+    }
+    private void shareExport(BackupExport.Prepared export){
+        try{
+            BackupExport.sharedFile(getCacheDir(),export.file.getName());
+            Uri uri=BackupFileProvider.uri(getPackageName(),export.file);
+            Intent intent=new Intent(Intent.ACTION_SEND);
+            intent.setType(export.mime());
+            intent.putExtra(Intent.EXTRA_STREAM,uri);
+            intent.setClipData(ClipData.newUri(getContentResolver(),export.file.getName(),uri));
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(intent,"Export speichern oder teilen"));
+        }catch(Exception e){error("Datei konnte nicht geteilt werden. "+e.getMessage());}
+    }
+    /** Write, close, read back and compare the actual bytes, not provider metadata. */
+    private void writeVerifiedExport(Uri uri,BackupExport.Prepared export)throws Exception{
+        if(uri==null)throw new IOException("Kein Speicherort ausgewählt.");
+        OutputStream stream;
+        try{stream=getContentResolver().openOutputStream(uri,"rwt");}
+        catch(IOException|IllegalArgumentException e){stream=getContentResolver().openOutputStream(uri,"wt");}
+        try(OutputStream out=stream){export.copyTo(out);}
+        IOException failure=null;
+        // Cloud and document providers may commit shortly after closing the output stream.
+        for(int attempt=0;attempt<3;attempt++){
+            try(InputStream in=getContentResolver().openInputStream(uri)){
+                export.verify(in);return;
+            }catch(IOException e){failure=e;}
+            if(attempt<2)Thread.sleep(350);
+        }
+        throw failure==null?new IOException("Zieldatei nicht verifiziert."):failure;
+    }
+    private void saveExportToDownloads(BackupExport.Prepared export)throws Exception{
+        if(android.os.Build.VERSION.SDK_INT<29)throw new IOException("Downloads-Speicher auf diesem Gerät nicht verfügbar.");
+        android.content.ContentValues values=new android.content.ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME,export.file.getName());
+        values.put(MediaStore.MediaColumns.MIME_TYPE,export.mime());
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH,android.os.Environment.DIRECTORY_DOWNLOADS+"/Kellerklar");
+        values.put(MediaStore.MediaColumns.IS_PENDING,1);
+        Uri destination=getContentResolver().insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),values);
+        if(destination==null)throw new IOException("Download-Datei konnte nicht angelegt werden.");
+        boolean published=false;
+        try{
+            writeVerifiedExport(destination,export);
+            android.content.ContentValues ready=new android.content.ContentValues();ready.put(MediaStore.MediaColumns.IS_PENDING,0);
+            if(getContentResolver().update(destination,ready,null,null)!=1)throw new IOException("Download-Datei konnte nicht freigegeben werden.");
+            published=true;
+        }finally{
+            // Remove only the new incomplete row we created, not any existing backup.
+            if(!published)try{getContentResolver().delete(destination,null,null);}catch(Exception ignored){}
+        }
+    }
+    private void startExport(int request,Uri destination,boolean downloads,boolean share){
+        ProgressDialog progress=new ProgressDialog(this);
+        progress.setMessage("Export wird erstellt und geprüft …");progress.setCancelable(false);progress.show();
+        new Thread(()->{
+            BackupExport.Prepared staged=null;
+            String failure=null;
+            try(CellarDb storage=new CellarDb(getApplicationContext())){
+                staged=BackupExport.prepare(getCacheDir(),request==EXPORT,
+                    request==EXPORT?storage::exportBackup:storage::exportCsv);
+                if(!share){
+                    if(downloads)saveExportToDownloads(staged);else writeVerifiedExport(destination,staged);
+                }
+            }catch(Exception e){failure=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}
+            final BackupExport.Prepared export=staged;final String problem=failure;
+            runOnUiThread(()->{
+                if(isFinishing()||isDestroyed()){
+                    if(export!=null&&problem==null&&!share)export.file.delete();
+                    return;
+                }
+                progress.dismiss();
+                if(problem!=null){
+                    if(export==null){error("Export fehlgeschlagen. Der Bestand wurde nicht verändert. "+problem);return;}
+                    new AlertDialog.Builder(this).setTitle("Speichern nicht bestätigt")
+                        .setMessage(exportSummary(export)+" wurden intern erstellt, die Zieldatei konnte aber nicht verifiziert werden. "+
+                            "Der Bestand wurde nicht verändert. Teile oder speichere die Exportdatei jetzt über die Teilen-Funktion.\n\n"+problem)
+                        .setNegativeButton("Schliessen",null).setPositiveButton("Datei teilen",(d,w)->shareExport(export)).show();
+                }else if(share){
+                    new AlertDialog.Builder(this).setTitle("Export erstellt")
+                        .setMessage(exportSummary(export)+"\nDie Datei ist noch nicht extern gesichert. Wähle im nächsten Schritt einen sicheren Speicherort.")
+                        .setNegativeButton("Abbrechen",(d,w)->export.file.delete())
+                        .setPositiveButton("Datei teilen",(d,w)->shareExport(export)).show();
+                }else{
+                    export.file.delete();
+                    new AlertDialog.Builder(this).setTitle("Export geprüft und gespeichert")
+                        .setMessage(exportSummary(export)+(downloads?"\nDownloads / Kellerklar":"\nAm gewählten Speicherort")+
+                            "\nDatei und Inhalt wurden nach dem Schreiben geprüft.")
+                        .setPositiveButton("OK",null).show();
+                }
+            });
+        },"verified-export").start();
     }
     private void transfer(Uri uri,int request){
-        ProgressDialog progress=new ProgressDialog(this);progress.setMessage(request==IMPORT?"Sicherung wird wiederhergestellt …":"Datei wird gespeichert …");
+        if(request!=IMPORT){startExport(request,uri,false,false);return;}
+        ProgressDialog progress=new ProgressDialog(this);progress.setMessage("Sicherung wird wiederhergestellt …");
         progress.setCancelable(false);progress.show();
         new Thread(()->{
             String message;boolean ok=false;
             try(CellarDb storage=new CellarDb(getApplicationContext())){
-                if(request==IMPORT){
-                    InputStream in=getContentResolver().openInputStream(uri);
-                    if(in==null)throw new IOException("Datei nicht lesbar.");
-                    try(Reader reader=new BufferedReader(new InputStreamReader(in,StandardCharsets.UTF_8))){
-                        message=storage.restoreBackup(reader)+" Flaschen wiederhergestellt.";
-                    }
-                }else{
-                    OutputStream os=getContentResolver().openOutputStream(uri,"wt");
-                    if(os==null)throw new IOException("Datei nicht beschreibbar.");
-                    try(Writer out=new BufferedWriter(new OutputStreamWriter(os,StandardCharsets.UTF_8))){
-                        if(request==EXPORT)storage.exportBackup(out);else storage.exportCsv(out);
-                    }
-                    message=request==EXPORT?"Backup gespeichert.":"Excel-Liste gespeichert.";
+                InputStream in=getContentResolver().openInputStream(uri);
+                if(in==null)throw new IOException("Datei nicht lesbar.");
+                try(Reader reader=new BufferedReader(new InputStreamReader(in,StandardCharsets.UTF_8))){
+                    message=storage.restoreBackup(reader)+" Flaschen wiederhergestellt.";
                 }
                 ok=true;
-            }catch(Exception e){message=(request==IMPORT?"Wiederherstellung fehlgeschlagen. Alter Bestand bleibt erhalten. ":"Export fehlgeschlagen. Die Zieldatei kann unvollständig sein. ")+e.getMessage();}
+            }catch(Exception e){message="Wiederherstellung fehlgeschlagen. Alter Bestand bleibt erhalten. "+e.getMessage();}
             final String result=message;final boolean success=ok;
             runOnUiThread(()->{if(isFinishing()||isDestroyed())return;progress.dismiss();
-                if(success){if(request==IMPORT){history=false;query="";selectedCellar=null;uiPrefs().edit().remove("selectedCellar").remove("lastIntakeCellar").apply();Arrays.fill(filters,null);maturityFilter=0;home();}Toast.makeText(this,result,Toast.LENGTH_LONG).show();}
+                if(success){history=false;query="";selectedCellar=null;uiPrefs().edit().remove("selectedCellar").remove("lastIntakeCellar").apply();Arrays.fill(filters,null);maturityFilter=0;home();Toast.makeText(this,result,Toast.LENGTH_LONG).show();}
                 else error(result);
             });
-        }).start();
+        },"backup-restore").start();
     }
     private byte[] image(Uri uri,File highResolution) throws IOException {
         int orientation=ExifInterface.ORIENTATION_NORMAL;
@@ -3662,14 +3759,18 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
         if(request==CAMERA)revokeUriPermission(CameraFileProvider.uri(getPackageName()),Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-        if(result!=RESULT_OK){if(request==CAMERA)cameraFile().delete();if(request==CAMERA||request==PHOTO)scanAfterPhoto=false;return;}
+        if(result!=RESULT_OK){if(request==CAMERA)cameraFile().delete();if(request==CAMERA||request==PHOTO)scanAfterPhoto=false;
+            if(request==EXPORT||request==CSV)Toast.makeText(this,"Speichern abgebrochen. Alternativ «In Downloads speichern» verwenden.",Toast.LENGTH_LONG).show();return;}
         Uri uri=data==null?null:data.getData();
         if(request==PHOTO||request==CAMERA){
             processPhoto(request==CAMERA?CameraFileProvider.uri(getPackageName()):uri,request==CAMERA);return;
         }
         try {
             if(uri!=null&&request==MODEL_IMPORT)runModelSetup(uri);
-            else if(uri!=null&&(request==EXPORT||request==CSV))transfer(uri,request);
+            else if(request==EXPORT||request==CSV){
+                if(uri==null)error("Dateiauswahl hat keinen Speicherort zurückgegeben. Nutze «In Downloads speichern» oder «Datei teilen».");
+                else transfer(uri,request);
+            }
             else if(uri!=null&&request==IMPORT){
                 final Uri backupUri=uri;
                 new AlertDialog.Builder(this).setTitle("Bestand ersetzen?")
