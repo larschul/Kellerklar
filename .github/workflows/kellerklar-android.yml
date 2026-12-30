@@ -33,6 +33,8 @@ jobs:
           java -cp /tmp/kellerklar-tests ch.kellerklar.local.RackZoomMathTest
           javac -cp /tmp/kellerklar-tests -d /tmp/kellerklar-tests android/app/src/main/java/ch/kellerklar/local/InventoryGroups.java android/tests/InventoryGroupsTest.java
           java -cp /tmp/kellerklar-tests ch.kellerklar.local.InventoryGroupsTest
+          javac -cp /tmp/kellerklar-tests -d /tmp/kellerklar-tests android/app/src/main/java/ch/kellerklar/local/ResearchQueue.java android/tests/ResearchQueueTest.java
+          java -cp /tmp/kellerklar-tests ch.kellerklar.local.ResearchQueueTest
           python3 android/tests/test_schema.py
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -52,7 +54,7 @@ jobs:
           grep -F "application-label:'Kellerklar Test'" /tmp/kellerklar-preview-badging.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Kellerklar-0.39-alpha-preview
+          name: Kellerklar-0.40-alpha-preview
           path: android/app/build/outputs/apk/preview/app-preview.apk
           if-no-files-found: error
           retention-days: 7
@@ -67,7 +69,7 @@ jobs:
           grep -F "application-label:'Kellerklar'" /tmp/kellerklar-main-badging.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Kellerklar-0.39-alpha-debug
+          name: Kellerklar-0.40-alpha-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7

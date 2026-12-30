@@ -67,4 +67,16 @@ public class PriceResearchTest {
         assertEquals(2,PriceResearch.groups(samples,"Privatkeller",false).size());
         assertEquals(1,PriceResearch.groups(samples,"Privatkeller",true).size());
     }
+    @Test public void explicitNoResultsDoNotChangeBottlesAndUnmatchedAreIgnored() throws Exception {
+        Bottle b=bottle(2006,750,"Privatkeller"),other=bottle(2007,750,"Other");
+        JSONObject noHit=new JSONObject().put("id",ResearchKey.id(b)).put("low",JSONObject.NULL).put("estimate",JSONObject.NULL)
+            .put("critics",new JSONArray()).put("window",JSONObject.NULL);
+        JSONObject foreign=new JSONObject().put("id",ResearchKey.id(other)).put("low",JSONObject.NULL).put("estimate",JSONObject.NULL)
+            .put("critics",new JSONArray()).put("window",JSONObject.NULL);
+        JSONObject raw=new JSONObject().put("format","kellerklar-price-research").put("items",new JSONArray().put(noHit).put(foreign));
+        PriceResearch.Batch result=PriceResearch.parseBatch(raw.toString(),PriceResearch.groups(List.of(b,other),"Privatkeller",false));
+        assertTrue(result.proposals.isEmpty());assertEquals(1,result.noResults.size());
+        assertSame(b,result.noResults.get(0).get(0));assertNull(b.drinkFrom);assertNull(b.marketValueCents);
+        assertEquals("[]",b.criticReviews);
+    }
 }

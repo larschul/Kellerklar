@@ -8,8 +8,8 @@ android {
         applicationId 'ch.kellerklar.local'
         minSdk 26
         targetSdk 35
-        versionCode 39
-        versionName '0.39-alpha'
+        versionCode 40
+        versionName '0.40-alpha'
         manifestPlaceholders = [kellerklarAppLabel: 'Kellerklar']
     }
     // Temporary, isolated UI-test installation. Never replaces the production package.
