@@ -8,9 +8,9 @@ import org.json.*;
 final class PriceResearch {
     static LinkedHashMap<String,List<Bottle>> groups(List<Bottle> source,String cellar,boolean missingOnly){
         LinkedHashMap<String,List<Bottle>> result=new LinkedHashMap<>();
-        for(Bottle b:source)if(!b.consumed&&b.bottleMl!=null&&Bottle.matchesValue(b.cellar,cellar))
+        for(Bottle b:source)if(!b.consumed&&!b.isPendingLabel()&&b.vintage!=null&&!Bottle.normalize(b.producer).isEmpty()&&Bottle.matchesValue(b.cellar,cellar))
             result.computeIfAbsent(ResearchKey.id(b),k->new ArrayList<>()).add(b);
-        if(missingOnly)result.entrySet().removeIf(e->e.getValue().stream().allMatch(b->b.marketValueCents!=null&&b.marketLowCents!=null&&!"[]".equals(b.criticReviews)));
+        if(missingOnly)result.entrySet().removeIf(e->e.getValue().stream().allMatch(b->(b.bottleMl==null||b.marketValueCents!=null)&&!"[]".equals(b.criticReviews)&&b.drinkFrom!=null&&b.drinkUntil!=null));
         return result;
     }
     static String prompt(LinkedHashMap<String,List<Bottle>> groups,int limit) throws JSONException {
@@ -19,18 +19,28 @@ final class PriceResearch {
             if(count++>=limit)break;
             Bottle b=e.getValue().get(0);JSONObject item=new JSONObject();
             item.put("id",e.getKey()).put("name",b.name).put("producer",b.producer).put("country",b.country)
-                .put("region",b.region).put("vintage",b.vintage==null?JSONObject.NULL:b.vintage).put("bottleMl",b.bottleMl);
+                .put("region",b.region).put("vintage",b.vintage==null?JSONObject.NULL:b.vintage).put("bottleMl",b.bottleMl==null?JSONObject.NULL:b.bottleMl);
             wines.put(item);
         }
-        return "Recherchiere die folgenden Weine und konkreten Jahrgänge im Web. Bevorzuge aktuell verfügbare Schweizer Händlerangebote in CHF; gleiche Flaschengrösse, gleiche Weinidentität, gleicher Jahrgang. Keine anderen Jahrgänge, Auktionen, Gebinde oder vergriffene Angebote als gleichwertig behandeln. Wenn keine belastbaren CHF-Angebote vorhanden sind, null zurückgeben, nicht raten. low = günstigster tatsächlich verifizierter Angebotspreis pro Flasche (CHF); estimate = Median aus mindestens zwei vergleichbaren CHF-Händlerangeboten, sonst null. Versand nicht einrechnen. source = kurze Begründung mit vollständigen http(s)-URLs und Anzahl passender Angebote; date = Recherchedatum JJJJ-MM-TT. Prüfe die Identität und kennzeichne unsichere Treffer als null. Antworte als JSON-Codeblock ohne zusätzliche Erläuterung im JSON. Schema: {\"format\":\"kellerklar-price-research\",\"items\":[{\"id\":\"unveränderte ID\",\"low\":null,\"estimate\":null,\"source\":\"Belege mit URL(s)\",\"date\":\"JJJJ-MM-TT\"}]}. Ergänze je Wein optional ein Array critics mit überprüfbaren, zum exakt gleichen Wein und Jahrgang gehörenden Bewertungen anerkannter Kritiker (z. B. Wine Advocate, Vinous, James Suckling, Decanter, Jancis Robinson). Je Objekt: critic (Name/Publikation), score (Originalskala samt /100 oder /20, keine Umrechnung), note (kurze eigene deutsche Zusammenfassung statt kopiertem Verkostungstext), from und until (nur explizite Trinkfenster, sonst beide null), published (Datum/Jahr, wenn bekannt), url (exakte öffentlich belegende Quellen-URL). Keine erfundenen Bewertungen, Notizen, Links oder Fenster, keine Umgehung von Bezahlschranken. Kann eine Angabe nicht verifiziert werden, leer lassen; unbekannte Kritikerliste = []. Ergänze critics als Feld direkt im jeweiligen items-Objekt. Keine erfundenen Preise oder Links.\n\nWeine:\n"+wines.toString(2);
+        return "Recherchiere die folgenden genau bezeichneten Weine im Web. Prüfe Produzent, Cuvée, Jahrgang und bei Preis und Trinkfenster die Flaschengrösse. Kein anderer Jahrgang, keine Hochrechnung zwischen Formaten. Unklare Identität: Daten null/leer lassen. "
+            +"Preise: CHF pro Flasche bei aktuell verfügbaren Schweizer Händlern, gleiches Format, ohne Versand. low = günstigstes belegtes Angebot, estimate = Median von mindestens zwei unabhängigen vergleichbaren Angeboten, sonst null. Bei unbekanntem Format beide null. source = Händler, Angebotsanzahl, vollständige URLs; date = Recherchedatum JJJJ-MM-TT. Keine Auktionen oder vergriffenen Angebote als vergleichbare Händlerpreise. "
+            +"Kritiker: originaler Punktwert mit Originalskala (z. B. /100 oder /20), ohne Umrechnung. Nur exakt belegte Bewertung dieses Weins und Jahrgangs, kurze eigene Zusammenfassung statt übernommener Texte. url = genaue öffentliche Belegseite; from/until nur explizit veröffentlichte Trinkfenster. Keine Bezahlschranke umgehen. "
+            +"Trinkfenster: window = möglichst eine veröffentlichte Empfehlung des Produzenten oder anerkannten Kritikers für exakt diesen Wein/Jahrgang/Format; kind=published. Falls keine konkrete Spanne publiziert wurde, nur bei substantiellen weinspezifischen, belegten Angaben zur Reife eine konservative Schätzung begründen und als kind=estimate kennzeichnen. Kein Fenster bloss aus Alter, Rebsorte oder Region ableiten. Bei unbekanntem Format keine formatspezifische Prognose erfinden. Wenn kein belastbarer Anhaltspunkt vorhanden ist, window=null. from/until sind die empfohlenen Jahre, nicht ein Verfallsdatum; keine unbelegte künstliche Präzision. "
+            +"Jede Angabe benötigt echte Belege. Ungeklärtes bleibt null, keine erfundenen Bewertungen oder URLs. Liefere nur das JSON im Format:\n"
+            +"{\"format\":\"kellerklar-price-research\",\"items\":[{\"id\":\"unveränderte ID\",\"low\":null,\"estimate\":null,\"source\":\"belegte Händler mit URL(s)\",\"date\":\"JJJJ-MM-TT\",\"critics\":[{\"critic\":\"Name/Publikation\",\"score\":\"Originalskala\",\"note\":\"kurze eigene Zusammenfassung\",\"from\":null,\"until\":null,\"published\":\"Datum/Jahr\",\"url\":\"exakte Beleg-URL\"}],\"window\":{\"from\":2027,\"until\":2035,\"kind\":\"published oder estimate\",\"source\":\"Quelle und Begründung\",\"url\":\"exakte Beleg-URL\"}}]}\n"
+            +"Beispieljahre sind Platzhalter, nur recherchierte Daten ausgeben. Ohne Kritiker critics=[]; ohne Trinkfenster window=null.\n\nWeine:\n"+wines.toString(2);
     }
     static final class Proposal{
         final List<Bottle> group;final Bottle value;
         Proposal(List<Bottle> g,Bottle v){group=g;value=v;}
         String title(){
-            Bottle b=group.get(0);return b.name+" · "+(b.vintage==null?"NV":b.vintage)+" · "+b.bottleMl+" ml ("+group.size()+" Fl.)\nAngebot CHF "+(value.marketLowCents==null?"—":Bottle.price(value.marketLowCents))+" | Schätzung CHF "+(value.marketValueCents==null?"—":Bottle.price(value.marketValueCents))+"\n"+value.marketSource+" · "+value.marketAsOf+(CriticReviews.display(value.criticReviews,true).isEmpty()?"":"\n"+CriticReviews.display(value.criticReviews,true));
+            Bottle b=group.get(0);StringBuilder out=new StringBuilder(b.name+" · "+b.producer+" · "+b.vintage+" · "+(b.bottleMl==null?"Format offen":b.bottleMl+" ml")+" ("+group.size()+" Fl.)");
+            if(value.marketLowCents!=null||value.marketValueCents!=null)out.append("\nAngebot CHF ").append(value.marketLowCents==null?"—":Bottle.price(value.marketLowCents)).append(" | Schätzung CHF ").append(value.marketValueCents==null?"—":Bottle.price(value.marketValueCents)).append("\n").append(value.marketSource).append(" · ").append(value.marketAsOf);
+            if(value.drinkFrom!=null)out.append("\nEmpfohlenes Trinkfenster: ").append(value.drinkFrom).append("–").append(value.drinkUntil).append("\n").append(value.drinkWindowEvidence);
+            String reviews=CriticReviews.display(value.criticReviews,true);if(!reviews.isEmpty())out.append("\n").append(reviews);return out.toString();
         }
     }
+
     private static Long price(JSONObject o,String k) throws JSONException {
         if(!o.has(k))throw new IllegalArgumentException("Preisfeld fehlt: "+k);
         return o.isNull(k)?null:Bottle.cents(o.get(k).toString());
@@ -51,11 +61,22 @@ final class PriceResearch {
             Bottle b=group.get(0).additionalVintage(group.get(0).vintage);
             b.marketLowCents=price(row,"low");b.marketValueCents=price(row,"estimate");
             b.criticReviews=row.has("critics")&&!row.isNull("critics")?CriticReviews.clean(row.getJSONArray("critics").toString()):"[]";
-            if(b.marketLowCents==null&&b.marketValueCents==null&&"[]".equals(b.criticReviews))continue;
+            if(b.marketValueCents!=null&&(b.marketLowCents==null||b.marketLowCents>b.marketValueCents))
+                throw new IllegalArgumentException("Marktschätzung benötigt einen plausiblen, belegten Angebotspreis.");
             if(b.marketLowCents!=null||b.marketValueCents!=null){
                 b.marketSource=row.getString("source");b.marketAsOf=row.getString("date");
                 if(!b.marketSource.matches("(?s).*https?://[^\\s]+.*"))throw new IllegalArgumentException("Mindestens eine Beleg-URL fehlt.");
             }
+            if(row.has("window")&&!row.isNull("window")){
+                JSONObject w=row.getJSONObject("window");
+                if(b.bottleMl==null)throw new IllegalArgumentException("Trinkfenster erst nach Klärung des Flaschenformats übernehmen.");
+                b.drinkFrom=Bottle.year(w.get("from").toString());b.drinkUntil=Bottle.year(w.get("until").toString());
+                String kind=w.getString("kind"),source=w.getString("source").trim(),url=w.getString("url").trim();
+                if(!("published".equals(kind)||"estimate".equals(kind))||source.isEmpty()||!url.matches("https?://[^\\s]+")||b.drinkFrom==null||b.drinkUntil==null||b.drinkFrom<b.vintage||b.drinkFrom>b.drinkUntil)
+                    throw new IllegalArgumentException("Trinkfenster oder Beleg ungültig.");
+                b.drinkWindowEvidence=("estimate".equals(kind)?"Schätzung (begründet): ":"Veröffentlichte Empfehlung: ")+source+" · "+url;
+            }
+            if(b.marketLowCents==null&&b.marketValueCents==null&&"[]".equals(b.criticReviews)&&b.drinkFrom==null)continue;
             b.validate();result.add(new Proposal(group,b));
         }
         return result;

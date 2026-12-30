@@ -76,6 +76,7 @@ public final class Bottle {
     public Integer bottleMl;
     public String marketSource="", marketAsOf="";
     public String criticReviews="[]";
+    public String drinkWindowEvidence="";
     public String wineSource="";
     public String purchaseSource="",removedReason="",removedOn="",removedNote="";
     public Integer removedRating;
@@ -178,7 +179,7 @@ public final class Bottle {
         if (!sharedSlot) return java.util.Collections.singletonList(id);
         return java.util.Arrays.asList(normalize(cellar),normalize(rack),normalize(slot),normalize(name),normalize(producer),
             vintage,normalize(country),normalize(region),GrapeCatalog.identity(grapes),normalize(wineType),
-            drinkFrom,drinkUntil,peakFrom,peakUntil,priceCents,bottleMl,marketLowCents,marketValueCents,marketSource,marketAsOf,notes,criticReviews,wineSource,purchaseSource,removedReason,removedOn,removedNote,removedRating,consumed);
+            drinkFrom,drinkUntil,peakFrom,peakUntil,priceCents,bottleMl,marketLowCents,marketValueCents,marketSource,marketAsOf,notes,criticReviews,drinkWindowEvidence,wineSource,purchaseSource,removedReason,removedOn,removedNote,removedRating,consumed);
     }
 
     public void validate() {
@@ -196,6 +197,7 @@ public final class Bottle {
             if (y != null && (y < 1900 || y > 2200)) throw new IllegalArgumentException("Ungültiges Jahr.");
         if ((drinkFrom == null) != (drinkUntil == null) || drinkFrom != null && drinkFrom > drinkUntil)
             throw new IllegalArgumentException("Trinkfenster: beide Jahre und in richtiger Reihenfolge angeben.");
+        drinkWindowEvidence=clean(drinkWindowEvidence,1500);if(drinkFrom==null)drinkWindowEvidence="";
         if ((peakFrom == null) != (peakUntil == null) || peakFrom != null &&
                 (drinkFrom == null || peakFrom > peakUntil || peakFrom < drinkFrom || peakUntil > drinkUntil))
             throw new IllegalArgumentException("Persönliches Fenster muss vollständig innerhalb des Trinkfensters liegen.");

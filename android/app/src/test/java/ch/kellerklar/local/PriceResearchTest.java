@@ -40,4 +40,31 @@ public class PriceResearchTest {
         try{PriceResearch.parse(root.toString(),PriceResearch.groups(Arrays.asList(b),null,false));fail("Invalid window accepted");}
         catch(IllegalArgumentException expected){}
     }
+
+    @Test public void sourceBackedWindowWithoutPriceOrRating() throws Exception {
+        Bottle b=bottle(2016,750,"Privatkeller");Bottle other=bottle(2016,750,"Other");
+        JSONObject row=new JSONObject().put("id",ResearchKey.id(b)).put("low",JSONObject.NULL).put("estimate",JSONObject.NULL)
+            .put("window",new JSONObject().put("from",2027).put("until",2035).put("kind","estimate")
+                .put("source","Example ageing note").put("url","https://example.test/wine"));
+        JSONObject root=new JSONObject().put("format","kellerklar-price-research").put("items",new JSONArray().put(row));
+        List<PriceResearch.Proposal> proposals=PriceResearch.parse(root.toString(),PriceResearch.groups(Arrays.asList(b,other),"Privatkeller",true));
+        assertEquals(1,proposals.size());assertEquals(1,proposals.get(0).group.size());
+        Bottle value=proposals.get(0).value;assertEquals(Integer.valueOf(2027),value.drinkFrom);assertEquals(Integer.valueOf(2035),value.drinkUntil);
+        assertTrue(value.drinkWindowEvidence.startsWith("Schätzung"));assertNull(value.marketValueCents);assertNull(value.peakFrom);assertNull(b.drinkFrom);
+        row.getJSONObject("window").put("url","not a url");
+        try{PriceResearch.parse(root.toString(),PriceResearch.groups(Arrays.asList(b,other),"Privatkeller",false));fail("Unsupported window accepted");}
+        catch(IllegalArgumentException expected){}
+        row.getJSONObject("window").put("url","https://example.test/wine").put("from",2014);
+        try{PriceResearch.parse(root.toString(),PriceResearch.groups(Arrays.asList(b,other),"Privatkeller",false));fail("Pre-vintage window accepted");}
+        catch(IllegalArgumentException expected){}
+    }
+    @Test public void completeResearchExcludesArchivedAndUnknownIdentity() throws Exception {
+        Bottle complete=bottle(2016,750,"Privatkeller");complete.marketValueCents=3000L;complete.drinkFrom=2024;complete.drinkUntil=2034;complete.criticReviews="[1]";
+        Bottle unknown=new Bottle();unknown.name="Unknown";unknown.cellar="Privatkeller";unknown.bottleMl=750;
+        Bottle archived=bottle(2018,750,"Privatkeller");archived.consumed=true;
+        Bottle missing=bottle(2020,750,"Privatkeller");missing.marketValueCents=4000L;missing.criticReviews="[1]";
+        List<Bottle> samples=Arrays.asList(complete,unknown,archived,missing);
+        assertEquals(2,PriceResearch.groups(samples,"Privatkeller",false).size());
+        assertEquals(1,PriceResearch.groups(samples,"Privatkeller",true).size());
+    }
 }

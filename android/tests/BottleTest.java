@@ -412,6 +412,13 @@ public final class BottleTest {
         check(DashboardStats.regions(stats.stock,5,true).get(0).value==12500L);
         check(DashboardStats.grapes(scoped.stock,5).get(0).value==2);
         check(DashboardStats.summarize(dashSource,"Other",null,2026).bottles==0);
+        java.util.List<Bottle> typeStock=new java.util.ArrayList<>();
+        for(String spelling:new String[]{"Rotwei","Weisswwein","Rosé","Sekt","Süsswein","Portwein","Secco",""}){
+            Bottle row=new Bottle();row.wineType=spelling;typeStock.add(row);
+        }
+        Bottle archivedType=new Bottle();archivedType.wineType="Rotwein";archivedType.consumed=true;typeStock.add(archivedType);
+        check(java.util.Arrays.equals(DashboardStats.wineTypeCounts(typeStock),new int[]{1,1,1,1,1,1,2}));
+        check(java.util.Arrays.equals(DashboardStats.wineTypeCounts(java.util.Collections.emptyList()),new int[7]));
         Bottle labelA=new Bottle();labelA.name="Amarone";labelA.producer="Domaine";labelA.vintage=2010;labelA.bottleMl=750;
         Bottle labelB=labelA.additionalVintage(2010);check(Bottle.sameLabelWine(labelA,labelB));check(Bottle.sameLabelVintage(labelA,labelB));
         labelB.vintage=2007;check(Bottle.sameLabelWine(labelA,labelB)&&!Bottle.sameLabelVintage(labelA,labelB));

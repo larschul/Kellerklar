@@ -8,8 +8,8 @@ android {
         applicationId 'ch.kellerklar.local'
         minSdk 26
         targetSdk 35
-        versionCode 35
-        versionName '0.35-alpha'
+        versionCode 37
+        versionName '0.37-alpha'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

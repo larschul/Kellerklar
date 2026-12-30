@@ -29,7 +29,7 @@ def rejected(fn):
 # Migration from each previous schema; preserve original metadata, image, and occupied slot.
 for version in (1,2,3,4,5,6):
     old=sqlite3.connect(":memory:")
-    legacy_create=creation[0].replace(", wineSource TEXT NOT NULL DEFAULT ''","")
+    legacy_create=creation[0].replace(", wineSource TEXT NOT NULL DEFAULT ''","").replace(", drinkWindowEvidence TEXT NOT NULL DEFAULT ''","")
     for field in ("purchaseSource","removedReason","removedOn","removedNote"):
         legacy_create=legacy_create.replace(", "+field+" TEXT NOT NULL DEFAULT ''","")
     legacy_create=legacy_create.replace(", removedRating INTEGER","")
@@ -56,7 +56,7 @@ for version in (1,2,3,4,5,6):
         old.execute("UPDATE bottles SET bottleMl=750,marketLowCents=4200,marketValueCents=4500,marketSource='Example',marketAsOf='2026-12-22' WHERE name='Historic'")
     for statement in migration:
         field=statement.split(" ADD COLUMN ")[1].split()[0]
-        if field in ("wineSource","purchaseSource","removedReason","removedOn","removedNote","removedRating") or (version<6 and field=="criticReviews") or (version<5 and field in ("cellar","cellarKey")) or (version<4 and field in ("bottleMl","marketLowCents","marketValueCents","marketSource","marketAsOf")) or (version<3 and field=="sharedSlot") or (version==1 and field in ("country","region","grapes","wineType")):
+        if field in ("wineSource","purchaseSource","removedReason","removedOn","removedNote","removedRating","drinkWindowEvidence") or (version<6 and field=="criticReviews") or (version<5 and field in ("cellar","cellarKey")) or (version<4 and field in ("bottleMl","marketLowCents","marketValueCents","marketSource","marketAsOf")) or (version<3 and field=="sharedSlot") or (version==1 and field in ("country","region","grapes","wineType")):
             old.execute(statement)
     for statement in drops:old.execute(statement)
     for statement in creation[1:]:old.execute(statement)
@@ -64,7 +64,7 @@ for version in (1,2,3,4,5,6):
     market=(750,4200,4500,"Example","2026-12-22") if version>=4 else (None,None,None,"","")
     assert old.execute("SELECT name,notes,photo,sharedSlot,country,region,grapes,wineType,bottleMl,marketLowCents,marketValueCents,marketSource,marketAsOf,cellar,cellarKey FROM bottles WHERE name='Historic'").fetchone()==("Historic","note",b"photo",0,*geo,*market,"Mein Keller","mein keller")
     assert old.execute("SELECT criticReviews FROM bottles WHERE name='Historic'").fetchone()==("[]",)
-    assert old.execute("SELECT wineSource FROM bottles WHERE name='Historic'").fetchone()==("",)
+    assert old.execute("SELECT wineSource,drinkWindowEvidence FROM bottles WHERE name='Historic'").fetchone()==("","")
     if version>=3:assert old.execute("SELECT count(*) FROM bottles WHERE sharedSlot=1 AND rackKey='b'").fetchone()[0]==2
     rejected(lambda:add(old,"a","01",shared=1))
     old.execute("UPDATE bottles SET consumed=1")
@@ -267,7 +267,7 @@ print("SQLite: v7→v8 physical rack configuration is independent and leaves bot
 
 # v8 to v9: optional metadata is additive. The exact existing bottles and photos are unchanged.
 v8=sqlite3.connect(":memory:")
-original_create=creation[0]
+original_create=creation[0].replace(", drinkWindowEvidence TEXT NOT NULL DEFAULT ''","")
 for field in ("purchaseSource","removedReason","removedOn","removedNote"):
     original_create=original_create.replace(", "+field+" TEXT NOT NULL DEFAULT ''","")
 original_create=original_create.replace(", removedRating INTEGER","")
@@ -304,6 +304,7 @@ print("SQLite: v8→v9 migration preserves data, withdrawal metadata and photo-c
 # v9 → v10: geometry is strictly additive, legacy dimensions and actual bottle addresses survive.
 v9=sqlite3.connect(":memory:")
 for statement in creation:
+    statement=statement.replace(", drinkWindowEvidence TEXT NOT NULL DEFAULT ''","")
     if "CREATE TABLE IF NOT EXISTS rack_layouts" in statement:
         statement=statement.replace(", geometry TEXT NOT NULL DEFAULT ''","")
     v9.execute(statement)
@@ -346,3 +347,26 @@ for orig,new in zip(before,after):
     assert new[wine_type_col]=="Rotwein"
     assert all(orig[i]==new[i] for i in range(len(orig)) if i!=wine_type_col)
 print("SQLite: confirmed wine type correction changes only wineType; stale update rolls back all rows.")
+
+
+# v10 -> v11: new provenance column only, no other records or rack geometry changed.
+v10=sqlite3.connect(":memory:")
+for statement in creation:
+    v10.execute(statement.replace(", drinkWindowEvidence TEXT NOT NULL DEFAULT ''",""))
+first=add(v10,"Wall","A01",name="Synthetic private wine",vintage=2018)
+second=add(v10,"Wall","A02",name="Synthetic private wine",vintage=2018)
+v10.execute("UPDATE bottles SET photo=?, notes='Preserve', drinkFrom=2025, drinkUntil=2040, peakFrom=2029, peakUntil=2034 WHERE id=?",(b"old label",first))
+v10.execute("UPDATE bottles SET photo=?, notes='Preserve',priceCents=1000 WHERE id=?",(b"another label",second))
+v10.execute("INSERT INTO rack_layouts VALUES(?,?,?,?,?,?,?,?,?)",("Home","Wall","home","wall",12,24,"",2,""))
+before=v10.execute("SELECT * FROM bottles ORDER BY id").fetchall()
+rack_before=v10.execute("SELECT * FROM rack_layouts").fetchall()
+v10.execute(next(x for x in migration if "ADD COLUMN drinkWindowEvidence" in x))
+assert v10.execute("SELECT * FROM bottles ORDER BY id").fetchall()==[r+("",) for r in before]
+assert v10.execute("SELECT * FROM rack_layouts").fetchall()==rack_before
+for ident in (first,second):
+    v10.execute("UPDATE bottles SET drinkFrom=?,drinkUntil=?,drinkWindowEvidence=? WHERE id=? AND consumed=0 AND drinkFrom IS NULL AND drinkUntil IS NULL",
+                (2027,2035,"Schätzung (begründet): Test https://example.test",ident))
+assert v10.execute("SELECT drinkFrom,drinkUntil,peakFrom,peakUntil,drinkWindowEvidence,photo FROM bottles WHERE id=?",(first,)).fetchone()==(2025,2040,2029,2034,"",b"old label")
+assert v10.execute("SELECT drinkFrom,drinkUntil,drinkWindowEvidence,priceCents,photo FROM bottles WHERE id=?",(second,)).fetchone()==(2027,2035,"Schätzung (begründet): Test https://example.test",1000,b"another label")
+assert v10.execute("SELECT * FROM rack_layouts").fetchall()==rack_before
+print("SQLite: v10→v11 adds provenance, preserves inventory, manual drinking windows, notes, photos and geometry.")

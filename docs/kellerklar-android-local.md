@@ -193,3 +193,20 @@ die Datenbankmigration 7 → 8 erstellt nur eine neue Tabelle.
 - Restore accepts stored label images up to the same 2000 px / 500000 byte limits as capture. Clear cached thumbnails after a completed restore. Import stays transactional.
 - Wine type quick filters match known spelling variants. Batch spelling review groups only explicit synonyms and unambiguous typos, shows old/new values and counts, requires confirmation, excludes archived bottles and changes only the type column. Unknown styles require individual review.
 - No schema migration and no automatic bulk data changes.
+
+### 0.36 Alpha – erste Designetappe
+
+- Ruhige warme Grundfarben, Burgunderakzent, kompakter Kopf, zentraler Erfassungsbutton und klare Auswahl der Hauptnavigation.
+- Bestandskarte mit tatsächlicher Verteilung der Weintypen, inklusive unbekannter Angaben; vorhandene Synonyme werden nur zur Anzeige zusammengefasst. Archivierte Flaschen zählen nicht.
+- Bei nicht personalisierten Dashboards erscheinen Regale und zuletzt erfasste Weine vor der Trinkreife. Bereits gespeicherte Module und Reihenfolgen bleiben unverändert. Regalminiaturen erhalten mehr Platz; jüngste Etiketten werden im Hintergrund geladen.
+- Weinliste: separate Mengenmarke, Jahrgang am Anfang der Metadatenzeile, Farbpunkt mit beschriftetem Weintyp, kompakte Herkunft und Trinkreife. Vollständige Angaben in den ausgeklappten Details.
+- Keine Änderung an Datenbankschema, Backupformat, Lagerplatznamen, Fotos oder Paket-ID. Praxistest auf Xiaomi ausstehend. Ein reguläres Update erfordert weiterhin das bisherige Signaturzertifikat.
+
+### 0.37-alpha – Recherche für die private Weinsammlung
+
+- Rechercheübersicht (standardmässig Privatkeller); gruppiert identische Weine nach Produzent, Cuvée, Jahrgang, Herkunft, Weintyp und Flaschengrösse. Die ausdrücklich freigegebenen Rechercheanfragen enthalten nur Weinidentitäten, keine Lagerplätze, Bestände oder Fotos.
+- Kritikerbewertungen in Originalskala, Publikation, Quelle und gegebenenfalls publiziertes Trinkfenster; mehrere Kritiker sind möglich.
+- Empfohlene Trinkfenster mit Beleg, klar als publizierte Empfehlung oder begründete Schätzung bezeichnet. Bestehende persönliche Fenster und Höhepunkte bleiben erhalten.
+- Marktwert pro Flasche: Median von mindestens zwei vergleichbaren verfügbaren Schweizer Händlerangeboten desselben Formats; tiefstes Einzelangebot separat, Datum und Quellen. Kein garantierter Verkaufserlös.
+- Recherche-JSON wird vor der Übernahme als Vorschlagsliste angezeigt; Übernahme atomar und nur für identische aktive Flaschen im gewählten Keller. Unbekannte Werte bleiben leer.
+- Datenbankmigration 11 / Backupformat 12: provenance field for drinking windows; alte Backups bleiben importierbar. Quelle auch in den Exporten.

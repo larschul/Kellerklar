@@ -32,6 +32,24 @@ final class DashboardStats {
         }
         s.wines=wines.size();return s;
     }
+    /** Dashboard order mirrors the rack palette; each active bottle belongs to exactly one bucket. */
+    static int[] wineTypeCounts(List<Bottle> stock){
+        int[] result=new int[7];
+        for(Bottle bottle:stock)if(!bottle.consumed){
+            int index;
+            switch(Bottle.wineTypeSuggestion(bottle.wineType)){
+                case "Rotwein":index=0;break;
+                case "Weisswein":index=1;break;
+                case "Rosé":index=2;break;
+                case "Schaumwein":index=3;break;
+                case "Süsswein":index=4;break;
+                case "Portwein":index=5;break;
+                default:index=6;
+            }
+            result[index]++;
+        }
+        return result;
+    }
     private static void add(Map<String,Bucket> out,String label,String raw,String extra,long value){
         String key=Bottle.normalize(raw)+"\u001f"+Bottle.normalize(extra);
         Bucket bucket=out.get(key);

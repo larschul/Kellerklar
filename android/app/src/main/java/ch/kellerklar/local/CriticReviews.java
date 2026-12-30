@@ -46,6 +46,16 @@ final class CriticReviews {
         }
         return clean(new JSONArray(unique.values()).toString());
     }
+    static String compactScore(String raw) {
+        try{
+            JSONArray reviews=new JSONArray(clean(raw));
+            for(int i=0;i<reviews.length();i++){
+                JSONObject r=reviews.getJSONObject(i);String score=r.getString("score");
+                if(!score.isEmpty())return r.getString("critic")+" "+score+(reviews.length()>1?" +"+(reviews.length()-1):"");
+            }
+        }catch(Exception ignored){}
+        return "";
+    }
     static String display(String raw,boolean detail) {
         try {
             JSONArray reviews=new JSONArray(clean(raw));StringBuilder b=new StringBuilder();
