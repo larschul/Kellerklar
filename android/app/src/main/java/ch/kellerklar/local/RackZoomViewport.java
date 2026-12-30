@@ -13,7 +13,7 @@ import android.widget.ScrollView;
 /** A real scrollable, zoomable layout, including transformed hit targets.
  * A pinch cancels the child press so no bottle can be accidentally selected. */
 final class RackZoomViewport extends FrameLayout {
-    static final float MIN=.25f, MAX=3.5f;
+    static final float MAX=RackZoomMath.MAX;
     static final class Position {
         final float zoom;
         final int x,y;
@@ -50,14 +50,14 @@ final class RackZoomViewport extends FrameLayout {
     void fit(){
         int w=scaled.content.getMeasuredWidth(),h=scaled.content.getMeasuredHeight();
         if(w<=0||h<=0||getWidth()<=0||getHeight()<=0)return;
-        zoom=clamp(Math.min(getWidth()/(float)w,getHeight()/(float)h));
+        zoom=RackZoomMath.fit(getWidth(),getHeight(),w,h);
         pendingX=0;pendingY=0;scaled.requestLayout();applyScrollLater();notifyZoom();
     }
     void reset(){zoom=1f;pendingX=0;pendingY=0;scaled.requestLayout();applyScrollLater();notifyZoom();}
     Position position(){return new Position(zoom,pendingX>=0?pendingX:horizontal.getScrollX(),pendingY>=0?pendingY:vertical.getScrollY());}
     void restore(Position p){
         if(p==null)return;
-        zoom=clamp(p.zoom);pendingX=Math.max(0,p.x);pendingY=Math.max(0,p.y);
+        zoom=Float.isFinite(p.zoom)&&p.zoom>0?Math.min(MAX,p.zoom):1f;pendingX=Math.max(0,p.x);pendingY=Math.max(0,p.y);
         scaled.requestLayout();applyScrollLater();notifyZoom();
     }
     /** Center the exact compartment, using its unscaled coordinates. */
@@ -102,7 +102,8 @@ final class RackZoomViewport extends FrameLayout {
         }
         return super.dispatchTouchEvent(event);
     }
-    private static float clamp(float value){return Math.max(MIN,Math.min(MAX,value));}
+    float minimumZoom(){return RackZoomMath.minimum(getWidth(),getHeight(),scaled.content.getMeasuredWidth(),scaled.content.getMeasuredHeight());}
+    private float clamp(float value){return Math.max(minimumZoom(),Math.min(MAX,value));}
     private void zoomAt(float requested,float focusX,float focusY){
         if(!Float.isFinite(requested))return;
         float next=clamp(requested);
