@@ -319,3 +319,30 @@ v9.execute("UPDATE rack_layouts SET rows=17,cols=28,geometry=? WHERE cellarKey='
 assert v9.execute("SELECT * FROM bottles").fetchall()==before_bottles
 assert v9.execute("SELECT geometry FROM rack_layouts").fetchone()[0]=="0\t0\tA-01"
 print("SQLite: v9→v10 geometry-only migration and layout writes preserve all bottle records and label photos.")
+
+# Confirmed correction changes one column only, rejects stale selection,
+# and rolls back the entire group if one record has changed.
+db_type=sqlite3.connect(":memory:")
+for statement in creation:db_type.execute(statement)
+a=add(db_type,"Test","A01",name="Synthetic wine")
+b=add(db_type,"Test","A02",name="Synthetic wine")
+db_type.execute("UPDATE bottles SET wineType=?,photo=?,notes=? WHERE id IN (?,?)",("Rotwei",b"label-image","Keep me",a,b))
+db_type.commit()
+before=db_type.execute("SELECT * FROM bottles ORDER BY id").fetchall()
+try:
+    with db_type:
+        assert db_type.execute("UPDATE bottles SET wineType=? WHERE id=? AND consumed=0 AND wineType=?",("Rotwein",a,"Rotwei")).rowcount==1
+        if db_type.execute("UPDATE bottles SET wineType=? WHERE id=? AND consumed=0 AND wineType=?",("Rotwein",b,"Stale")).rowcount!=1:
+            raise ValueError("stale")
+except ValueError:pass
+assert db_type.execute("SELECT * FROM bottles ORDER BY id").fetchall()==before
+with db_type:
+    for ident in (a,b):
+        assert db_type.execute("UPDATE bottles SET wineType=? WHERE id=? AND consumed=0 AND wineType=?",("Rotwein",ident,"Rotwei")).rowcount==1
+after=db_type.execute("SELECT * FROM bottles ORDER BY id").fetchall()
+colnames=[x[1] for x in db_type.execute("PRAGMA table_info(bottles)")]
+wine_type_col=colnames.index("wineType")
+for orig,new in zip(before,after):
+    assert new[wine_type_col]=="Rotwein"
+    assert all(orig[i]==new[i] for i in range(len(orig)) if i!=wine_type_col)
+print("SQLite: confirmed wine type correction changes only wineType; stale update rolls back all rows.")

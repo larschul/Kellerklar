@@ -187,3 +187,9 @@ die Datenbankmigration 7 → 8 erstellt nur eine neue Tabelle.
 - Explicit, temporary read-only content URI sharing bypasses the document picker if external saving fails, or can be selected directly. The private temporary export is not a durable external backup; users must save/share it externally. Old temporary files are cleaned after 24 hours on future exports. Exported data is unencrypted.
 - Database schema 10 and backup format 11, package ID and existing inventory are unchanged. No destructive migration or data modification occurs during export. Do not uninstall or clear data to address export errors. Use only an APK signed with the existing permanent release certificate. Verify the real device export and count before doing further UX work; check both JSON and CSV, multiple photos, and full file sizes. Do not restore over the live inventory solely for testing.
 - Automated standalone regression tests cover nonempty exports, Unicode, larger files, 0-byte/truncated/altered destination files, staged-write failure cleanup, share path restrictions and stale cache cleanup. Actual Xiaomi MediaStore/document-provider behavior still requires a device test.
+
+### 0.35 Alpha
+
+- Restore accepts stored label images up to the same 2000 px / 500000 byte limits as capture. Clear cached thumbnails after a completed restore. Import stays transactional.
+- Wine type quick filters match known spelling variants. Batch spelling review groups only explicit synonyms and unambiguous typos, shows old/new values and counts, requires confirmation, excludes archived bottles and changes only the type column. Unknown styles require individual review.
+- No schema migration and no automatic bulk data changes.

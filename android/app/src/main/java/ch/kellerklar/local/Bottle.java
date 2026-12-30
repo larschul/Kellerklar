@@ -19,19 +19,42 @@ public final class Bottle {
     }
     public String cellar=DEFAULT_CELLAR;
     public String country = "", region = "", grapes = "", wineType = "";
+    // Shared by capture and restore; an exported label must be importable at its original size.
+    static final int MAX_PHOTO_BYTES=500000, MAX_PHOTO_SIDE=2000;
+    static final int MAX_PHOTO_BASE64=((MAX_PHOTO_BYTES+2)/3)*4;
+    static boolean validPhotoBounds(int bytes,int width,int height){
+        return bytes>0&&bytes<=MAX_PHOTO_BYTES&&width>0&&height>0&&width<=MAX_PHOTO_SIDE&&height<=MAX_PHOTO_SIDE;
+    }
     static final String[] WINE_TYPES={"Rotwein","Weisswein","Schaumwein","Rosé","Süsswein","Portwein"};
     /** Known synonyms only: do not classify a fortified/unknown wine as Port. */
     static String wineTypeSuggestion(String input){
         String value=normalize(input);
         switch(value){
-            case "rotwein":case "rot":case "red":case "red wine":case "vin rouge":case "vino rosso":case "vino tinto":return "Rotwein";
-            case "weisswein":case "weißwein":case "weiss":case "weiß":case "white":case "white wine":case "vin blanc":case "vino bianco":case "vino blanco":return "Weisswein";
+            case "rotwein":case "rotwei":case "rot":case "red":case "red wine":case "vin rouge":case "vino rosso":case "vino tinto":return "Rotwein";
+            case "weisswein":case "weisswwein":case "weißwein":case "weiss":case "weiß":case "white":case "white wine":case "vin blanc":case "vino bianco":case "vino blanco":return "Weisswein";
             case "schaumwein":case "sparkling":case "sparkling wine":case "vin mousseux":case "spumante":case "sekt":case "champagne":case "prosecco":case "cava":return "Schaumwein";
             case "rosé":case "rose":case "roséwein":case "rosewein":case "rosé wine":case "rose wine":case "vin rosé":case "rosato":case "rosado":return "Rosé";
             case "süsswein":case "süßwein":case "sweet wine":case "sweet":case "dessert wine":case "dessertwein":case "vin doux":return "Süsswein";
             case "portwein":case "port":case "port wine":case "vin de porto":case "vinho do porto":return "Portwein";
             default:return "";
         }
+    }
+    static String displayWineType(String raw){
+        String suggested=wineTypeSuggestion(raw);
+        return suggested.isEmpty()?(raw==null?"":raw):suggested;
+    }
+    static boolean matchesWineType(String actual,String filter){
+        return filter==null||matchesValue(displayWineType(actual),displayWineType(filter));
+    }
+    /** Only explicit synonyms/typos; never infer wine style from grape, producer or wine name. */
+    static java.util.Map<String,java.util.List<Bottle>> wineTypeCorrections(java.util.List<Bottle> stock,String cellar){
+        java.util.Map<String,java.util.List<Bottle>> groups=new java.util.TreeMap<>();
+        for(Bottle b:stock){
+            String suggestion=wineTypeSuggestion(b.wineType);
+            if(!b.consumed&&matchesValue(b.cellar,cellar)&&!suggestion.isEmpty()&&!suggestion.equals(b.wineType))
+                groups.computeIfAbsent(b.wineType,k->new java.util.ArrayList<>()).add(b);
+        }
+        return groups;
     }
     /** Clean automatic label text without changing manual entries or established mixed-case names. */
     static String autofillTitle(String raw) {

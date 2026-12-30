@@ -169,6 +169,24 @@ final class CellarDb extends SQLiteOpenHelper {
             db.setTransactionSuccessful();return firstId;
         }finally{db.endTransaction();}
     }
+    /** Apply confirmed spelling corrections only; preserve all other columns and reject stale selections atomically. */
+    int correctWineTypes(List<Bottle> approved){
+        if(approved.isEmpty())throw new IllegalArgumentException("Keine Korrekturen ausgewählt.");
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+        try{
+            HashSet<Long> ids=new HashSet<>();int count=0;
+            for(Bottle b:approved){
+                String replacement=Bottle.wineTypeSuggestion(b.wineType);
+                if(b.id<=0||b.consumed||!ids.add(b.id)||replacement.isEmpty()||replacement.equals(b.wineType))
+                    throw new IllegalArgumentException("Ungültiger Korrekturvorschlag.");
+                ContentValues patch=new ContentValues();patch.put("wineType",replacement);
+                if(db.update("bottles",patch,"id=? AND consumed=0 AND wineType=?",new String[]{Long.toString(b.id),b.wineType})!=1)
+                    throw new IllegalStateException("Bestand geändert. Bitte Vorschläge neu öffnen.");
+                count++;
+            }
+            db.setTransactionSuccessful();return count;
+        }finally{db.endTransaction();}
+    }
     /** Update only price and/or notes; all other fields and photos remain untouched. */
     void updateDetails(List<List<Bottle>> groups,List<Long> prices,List<String> notes) {
         if(groups.isEmpty()||groups.size()!=prices.size()||groups.size()!=notes.size())
@@ -629,12 +647,12 @@ final class CellarDb extends SQLiteOpenHelper {
                         ContentValues v=values(fromJson(row));
                         if(!row.isNull("photo")){
                             String encoded=row.getString("photo");
-                            if(encoded.length()>670000) throw new IllegalArgumentException("Ungültiges Foto im Backup.");
+                            if(encoded.length()>Bottle.MAX_PHOTO_BASE64) throw new IllegalArgumentException("Ungültiges Foto im Backup.");
                             byte[] p=Base64.decode(encoded,Base64.DEFAULT);
-                            if(p.length>500000||p.length<1) throw new IllegalArgumentException("Ungültiges Foto im Backup.");
+                            if(p.length>Bottle.MAX_PHOTO_BYTES||p.length<1) throw new IllegalArgumentException("Ungültiges Foto im Backup.");
                             BitmapFactory.Options bounds=new BitmapFactory.Options(); bounds.inJustDecodeBounds=true;
                             BitmapFactory.decodeByteArray(p,0,p.length,bounds);
-                            if(bounds.outWidth<1||bounds.outWidth>1600||bounds.outHeight<1||bounds.outHeight>1600)
+                            if(!Bottle.validPhotoBounds(p.length,bounds.outWidth,bounds.outHeight))
                                 throw new IllegalArgumentException("Ungültige Fotoabmessungen im Backup.");
                             v.put("photo",p);
                         }
