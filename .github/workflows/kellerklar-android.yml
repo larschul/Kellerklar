@@ -6,9 +6,10 @@ on:
       - 'android/**'
       - '.github/workflows/kellerklar-android.yml'
   workflow_dispatch:
-# Do not build superseded revisions when a newer one is submitted.
+# Serialize duplicate attempts of the same revision, not distinct releases.
+# A stuck older revision must not block a newer Android test build.
 concurrency:
-  group: kellerklar-android-${{ github.ref }}
+  group: kellerklar-android-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 permissions:
   contents: read
