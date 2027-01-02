@@ -112,4 +112,17 @@ public class PriceResearchTest {
         PriceResearch.Coverage c=PriceResearch.Coverage.of(PriceResearch.groups(Arrays.asList(old,incoming),null,false));
         assertEquals(1,c.total);assertEquals(1,c.references);assertEquals(1,c.estimates);assertEquals(1,c.windows);assertEquals(0,c.complete);
     }
+    @Test public void priceFocusAndCoverage() throws Exception {
+        Bottle a=bottle(2016,750,"Privatkeller"), b=bottle(2017,750,"Privatkeller"), c=bottle(2018,750,"Privatkeller");c.bottleMl=null;
+        a.marketLowCents=2000L;b.marketValueCents=5000L;b.marketLowCents=4000L;
+        java.util.List<Bottle> stock=java.util.Arrays.asList(a,b,c);
+        PriceResearch.Coverage cover=PriceResearch.Coverage.of(PriceResearch.groups(stock,null,false));
+        assertEquals(2,cover.anyPrice);assertEquals(1,cover.estimates);
+        assertEquals(1,PriceResearch.priceGroups(stock,null).size());
+        String prompt=PriceResearch.prompt(PriceResearch.priceGroups(stock,null),12,true);
+        assertTrue(prompt.contains("FOKUS: Ausschliesslich aktuelle Preisrecherche"));
+        assertTrue(prompt.contains("internationale Händler"));
+        String raw=new JSONObject().put("format","kellerklar-price-research").put("focus","price").put("items",new JSONArray()).toString();
+        assertTrue(PriceResearch.parseBatch(raw,PriceResearch.groups(stock,null,false)).priceFocus);
+    }
 }

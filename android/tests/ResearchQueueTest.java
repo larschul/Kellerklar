@@ -27,6 +27,12 @@ final class ResearchQueueTest {
         old.vintage=1999;
         check(ResearchQueue.ordered(groups,last,now,2026,true).containsKey("old"),"corrected identity eligible");
         check(!ResearchQueue.recent(now+1,now),"future timestamp not deferred");
+        // Separate price attempt prevents a critic-only import from blocking price research.
+        Map<String,List<Bottle>> price=new LinkedHashMap<>();price.put("old",List.of(old,duplicate));price.put("new",List.of(newer));
+        old.marketLowCents=10000L;duplicate.marketLowCents=10000L;
+        check(new ArrayList<>(ResearchQueue.orderedPrices(price,b->done.getOrDefault(ResearchQueue.priceAttemptKey(b),0L),now,true).keySet()).equals(List.of("new","old")),"no-price first");
+        done.put(ResearchQueue.priceAttemptKey(newer),now);
+        check(!ResearchQueue.orderedPrices(price,b->done.getOrDefault(ResearchQueue.priceAttemptKey(b),0L),now,true).containsKey("new"),"price attempts independently deferred");
         System.out.println("Research queue checks passed.");
     }
 }

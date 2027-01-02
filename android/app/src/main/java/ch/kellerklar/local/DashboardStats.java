@@ -13,8 +13,8 @@ final class DashboardStats {
     }
     static final class Summary {
         final List<Bottle> stock=new ArrayList<>();
-        int bottles,wines,valued,priced,critics,located;
-        long marketCents,purchaseCents;
+        int bottles,wines,valued,referenceOnly,priced,critics,located;
+        long marketCents,referenceOnlyCents,purchaseCents;
         final int[] maturity=new int[5];
     }
     static String wineKey(Bottle b){
@@ -26,6 +26,7 @@ final class DashboardStats {
         for(Bottle b:source)if(!b.consumed&&Bottle.matchesValue(b.cellar,cellar)&&Bottle.matchesValue(b.rack,rack)){
             s.stock.add(b);s.bottles++;if(!b.isPendingLabel())wines.add(wineKey(b));s.maturity[b.drinkingPriority(year)]++;
             if(b.marketValueCents!=null){s.marketCents+=b.marketValueCents;s.valued++;}
+            else if(b.marketLowCents!=null){s.referenceOnlyCents+=b.marketLowCents;s.referenceOnly++;}
             if(b.priceCents!=null){s.purchaseCents+=b.priceCents;s.priced++;}
             if(b.criticReviews!=null&&!b.criticReviews.trim().isEmpty()&&!"[]".equals(b.criticReviews))s.critics++;
             if(!b.rack.isEmpty()&&!b.slot.isEmpty())s.located++;
@@ -49,6 +50,17 @@ final class DashboardStats {
             result[index]++;
         }
         return result;
+    }
+    /** One canonical slice per known type, and a single unclassified bucket. */
+    static List<Bucket> wineTypes(List<Bottle> stock){
+        int[] counts=wineTypeCounts(stock);
+        String[] types={"Rotwein","Weisswein","Rosé","Schaumwein","Süsswein","Portwein",null};
+        List<Bucket> result=new ArrayList<>();
+        for(int i=0;i<counts.length;i++)if(counts[i]>0)result.add(new Bucket(types[i]==null?"Unklar / nicht erfasst":types[i],types[i],"",counts[i]));
+        return result;
+    }
+    static String priceStatus(Bottle b){
+        return b.marketValueCents!=null?"Bewertet":b.marketLowCents!=null?"Nur Preisreferenz":"Ohne Preis";
     }
     private static void add(Map<String,Bucket> out,String label,String raw,String extra,long value){
         String key=Bottle.normalize(raw)+"\u001f"+Bottle.normalize(extra);

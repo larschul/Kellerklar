@@ -10,19 +10,19 @@ final class PriceResearch {
     static final int MAX_IMPORT_CHARS=4_000_000, MAX_IMPORT_ITEMS=2_000;
 
     static final class Coverage {
-        int total, any, complete, critics, windows, references, estimates;
+        int total, any, complete, critics, windows, references, estimates, anyPrice;
         static Coverage of(LinkedHashMap<String,List<Bottle>> groups) {
             Coverage c=new Coverage();c.total=groups.size();
             for(List<Bottle> group:groups.values()){
-                boolean critic=true,window=true,reference=true,estimate=true,any=false;
+                boolean critic=true,window=true,reference=true,estimate=true,price=true,any=false;
                 for(Bottle b:group){
                     boolean bc=b.criticReviews!=null&&!b.criticReviews.trim().isEmpty()&&!"[]".equals(b.criticReviews);
                     boolean bw=b.drinkFrom!=null&&b.drinkUntil!=null;
                     boolean br=b.marketLowCents!=null;
                     boolean be=b.marketValueCents!=null;
-                    critic&=bc;window&=bw;reference&=br;estimate&=be;any|=bc||bw||br||be;
+                    critic&=bc;window&=bw;reference&=br;estimate&=be;price&=br||be;any|=bc||bw||br||be;
                 }
-                if(critic)c.critics++;if(window)c.windows++;if(reference)c.references++;if(estimate)c.estimates++;
+                if(critic)c.critics++;if(window)c.windows++;if(reference)c.references++;if(estimate)c.estimates++;if(price)c.anyPrice++;
                 if(critic&&window&&estimate)c.complete++;if(any)c.any++;
             }
             return c;
@@ -59,7 +59,13 @@ final class PriceResearch {
         if(missingOnly)result.entrySet().removeIf(e->e.getValue().stream().allMatch(b->b.bottleMl!=null&&b.marketValueCents!=null&&!"[]".equals(b.criticReviews)&&b.drinkFrom!=null&&b.drinkUntil!=null));
         return result;
     }
-    static String prompt(LinkedHashMap<String,List<Bottle>> groups,int limit) throws JSONException {
+    static LinkedHashMap<String,List<Bottle>> priceGroups(List<Bottle> source,String cellar){
+        LinkedHashMap<String,List<Bottle>> result=groups(source,cellar,false);
+        result.entrySet().removeIf(e->e.getValue().get(0).bottleMl==null||e.getValue().stream().allMatch(b->b.marketValueCents!=null));
+        return result;
+    }
+    static String prompt(LinkedHashMap<String,List<Bottle>> groups,int limit) throws JSONException {return prompt(groups,limit,false);}
+    static String prompt(LinkedHashMap<String,List<Bottle>> groups,int limit,boolean priceFocus) throws JSONException {
         JSONArray wines=new JSONArray();int count=0;
         for(Map.Entry<String,List<Bottle>> e:groups.entrySet()){
             if(count++>=limit)break;
@@ -68,13 +74,15 @@ final class PriceResearch {
                 .put("region",b.region).put("vintage",b.vintage==null?JSONObject.NULL:b.vintage).put("bottleMl",b.bottleMl==null?JSONObject.NULL:b.bottleMl);
             wines.put(item);
         }
-        return "Recherchiere die folgenden genau bezeichneten Weine im Web. Prüfe Produzent, Cuvée, Jahrgang und bei Preis und Trinkfenster die Flaschengrösse. Kein anderer Jahrgang, keine Hochrechnung zwischen Formaten. Unklare Identität: Daten null/leer lassen. "
-            +"Preise: CHF pro Flasche bei aktuell verfügbaren Schweizer Händlern, gleiches Format, ohne Versand. low = günstigstes belegtes Angebot, estimate = Median von mindestens zwei unabhängigen vergleichbaren Angeboten, sonst null. Bei unbekanntem Format beide null. source = Händler, Angebotsanzahl, vollständige URLs; date = Recherchedatum JJJJ-MM-TT. Keine Auktionen oder vergriffenen Angebote als vergleichbare Händlerpreise. "
+        String instructions="Recherchiere die folgenden genau bezeichneten Weine im Web. Prüfe Produzent, Cuvée, Jahrgang und bei Preis und Trinkfenster die Flaschengrösse. Kein anderer Jahrgang, keine Hochrechnung zwischen Formaten. Unklare Identität: Daten null/leer lassen. "
+            +"Preise: CHF pro Flasche beim exakt gleichen Jahrgang und Format, aktuell verfügbar, ohne Versand. Schweizer Händler bevorzugen; falls nicht ausreichend, auch seriöse internationale Händler suchen. Angebote verschiedener Währungen nur mit belegtem CHF-Wechselkurs samt Datum und Quelle umrechnen; Inland/Import, Steuerbasis und Originalwährung dokumentieren, nur vergleichbare Preise gemeinsam auswerten. low = günstigstes belegtes vergleichbares Angebot (auch bei nur einem Treffer), estimate = Median von mindestens zwei unabhängigen vergleichbaren Angeboten, sonst null. Bei unbekanntem Format beide null. source = Händler, Angebotsanzahl, Preise, Region/Währung und vollständige URLs; date = Recherchedatum JJJJ-MM-TT. Auktionen, alte oder vergriffene Angebote nicht als aktuelle Händlerpreise verwenden. "
             +"Kritiker: originaler Punktwert mit Originalskala (z. B. /100 oder /20), ohne Umrechnung. Nur exakt belegte Bewertung dieses Weins und Jahrgangs, kurze eigene Zusammenfassung statt übernommener Texte. url = genaue öffentliche Belegseite; from/until nur explizit veröffentlichte Trinkfenster. Keine Bezahlschranke umgehen. "
             +"Trinkfenster: window = möglichst eine veröffentlichte Empfehlung des Produzenten oder anerkannten Kritikers für exakt diesen Wein/Jahrgang/Format; kind=published. Falls keine konkrete Spanne publiziert wurde, nur bei substantiellen weinspezifischen, belegten Angaben zur Reife eine konservative Schätzung begründen und als kind=estimate kennzeichnen. Kein Fenster bloss aus Alter, Rebsorte oder Region ableiten. Bei unbekanntem Format keine formatspezifische Prognose erfinden. Wenn kein belastbarer Anhaltspunkt vorhanden ist, window=null. from/until sind die empfohlenen Jahre, nicht ein Verfallsdatum; keine unbelegte künstliche Präzision. "
             +"Jede Angabe benötigt echte Belege. Ungeklärtes bleibt null, keine erfundenen Bewertungen oder URLs. Gib für jede angefragte ID genau einen Eintrag zurück, auch wenn keine belastbaren Quellen auffindbar sind (low=null, estimate=null, critics=[], window=null). Liefere nur das JSON im Format:\n"
             +"{\"format\":\"kellerklar-price-research\",\"items\":[{\"id\":\"unveränderte ID\",\"low\":null,\"estimate\":null,\"source\":\"belegte Händler mit URL(s)\",\"date\":\"JJJJ-MM-TT\",\"critics\":[{\"critic\":\"Name/Publikation\",\"score\":\"Originalskala\",\"note\":\"kurze eigene Zusammenfassung\",\"from\":null,\"until\":null,\"published\":\"Datum/Jahr\",\"url\":\"exakte Beleg-URL\"}],\"window\":{\"from\":2027,\"until\":2035,\"kind\":\"published oder estimate\",\"source\":\"Quelle und Begründung\",\"url\":\"exakte Beleg-URL\"}}]}\n"
             +"Beispieljahre sind Platzhalter, nur recherchierte Daten ausgeben. Ohne Kritiker critics=[]; ohne Trinkfenster window=null.\n\nWeine:\n"+wines.toString(2);
+        if(priceFocus)instructions="FOKUS: Ausschliesslich aktuelle Preisrecherche. Suche mindestens zwei genaue Händlerangebote, falls vorhanden; unnötige Kritiker- und Trinkfensterrecherche auslassen (critics=[], window=null). Ergänze im Wurzelobjekt focus=price als JSON-String. "+instructions;
+        return instructions;
     }
     static final class Proposal{
         final List<Bottle> group;final Bottle value;
@@ -97,9 +105,9 @@ final class PriceResearch {
     static final class Batch {
         final List<Proposal> proposals;
         final List<List<Bottle>> noResults;
-        final int total, unmatched;
-        Batch(List<Proposal> proposals,List<List<Bottle>> noResults,int total,int unmatched){
-            this.proposals=proposals;this.noResults=noResults;this.total=total;this.unmatched=unmatched;
+        final int total, unmatched;final boolean priceFocus;
+        Batch(List<Proposal> proposals,List<List<Bottle>> noResults,int total,int unmatched,boolean priceFocus){
+            this.proposals=proposals;this.noResults=noResults;this.total=total;this.unmatched=unmatched;this.priceFocus=priceFocus;
         }
     }
     static List<Proposal> parse(String raw,LinkedHashMap<String,List<Bottle>> groups) throws JSONException {
@@ -148,6 +156,6 @@ final class PriceResearch {
                 throw new IllegalArgumentException("Position "+(i+1)+" · "+exemplar.name+" "+exemplar.vintage+": "+ex.getMessage(),ex);
             }
         }
-        return new Batch(result,noResults,items.length(),unmatched);
+        return new Batch(result,noResults,items.length(),unmatched,"price".equals(root.optString("focus")));
     }
 }

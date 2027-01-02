@@ -59,7 +59,7 @@ jobs:
           grep -F "application-label:'Kellerklar'" /tmp/kellerklar-main-badging.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Kellerklar-0.42-signing-input
+          name: Kellerklar-0.43-signing-input
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7

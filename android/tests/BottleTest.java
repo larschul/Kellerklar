@@ -419,6 +419,15 @@ public final class BottleTest {
         Bottle archivedType=new Bottle();archivedType.wineType="Rotwein";archivedType.consumed=true;typeStock.add(archivedType);
         check(java.util.Arrays.equals(DashboardStats.wineTypeCounts(typeStock),new int[]{1,1,1,1,1,1,2}));
         check(java.util.Arrays.equals(DashboardStats.wineTypeCounts(java.util.Collections.emptyList()),new int[7]));
+        for(String spelling:new String[]{"Orange wine","Sherry","Madeira","Secco extra","Unklar","Anderes"}){Bottle row=new Bottle();row.wineType=spelling;typeStock.add(row);}
+        java.util.List<DashboardStats.Bucket> canonical=DashboardStats.wineTypes(typeStock);
+        check(canonical.size()==7&&canonical.stream().mapToLong(x->x.value).sum()==14);
+        check(canonical.get(6).raw==null&&canonical.get(6).value==8);
+        dashB.marketLowCents=2500L;dashA.marketLowCents=4000L;
+        DashboardStats.Summary covered=DashboardStats.summarize(dashSource,"Privat",null,2026);
+        check(covered.valued==2&&covered.marketCents==12500L&&covered.referenceOnly==1&&covered.referenceOnlyCents==2500L);
+        check(DashboardStats.priceStatus(dashB).equals("Nur Preisreferenz")&&DashboardStats.priceStatus(dashA).equals("Bewertet"));
+
         Bottle labelA=new Bottle();labelA.name="Amarone";labelA.producer="Domaine";labelA.vintage=2010;labelA.bottleMl=750;
         Bottle labelB=labelA.additionalVintage(2010);check(Bottle.sameLabelWine(labelA,labelB));check(Bottle.sameLabelVintage(labelA,labelB));
         labelB.vintage=2007;check(Bottle.sameLabelWine(labelA,labelB)&&!Bottle.sameLabelVintage(labelA,labelB));
