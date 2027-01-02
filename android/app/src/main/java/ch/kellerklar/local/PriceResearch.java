@@ -92,7 +92,7 @@ final class PriceResearch {
         }
         String title(){
             StringBuilder out=new StringBuilder(identity());
-            if(value.marketLowCents!=null||value.marketValueCents!=null)out.append("\nAngebot CHF ").append(value.marketLowCents==null?"—":Bottle.price(value.marketLowCents)).append(" | Schätzung CHF ").append(value.marketValueCents==null?"—":Bottle.price(value.marketValueCents)).append("\n").append(value.marketSource).append(" · ").append(value.marketAsOf);
+            if(value.marketLowCents!=null||value.marketValueCents!=null)out.append("\nPreisreferenz CHF ").append(value.marketLowCents==null?"—":Bottle.price(value.marketLowCents)).append(" | Schätzung CHF ").append(value.marketValueCents==null?"—":Bottle.price(value.marketValueCents)).append("\n").append(value.marketSource).append(" · ").append(value.marketAsOf);
             if(value.drinkFrom!=null)out.append("\nEmpfohlenes Trinkfenster: ").append(value.drinkFrom).append("–").append(value.drinkUntil).append("\n").append(value.drinkWindowEvidence);
             String reviews=CriticReviews.display(value.criticReviews,true);if(!reviews.isEmpty())out.append("\n").append(reviews);return out.toString();
         }
