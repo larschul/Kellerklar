@@ -13,6 +13,9 @@ final class MarketRanking {
         "Marktwert / Fl. ↓","Marktwert / Fl. ↑","Kaufpreis / Fl. ↓","Kaufpreis / Fl. ↑",
         "Gesamtmarktwert ↓","Wertdifferenz CHF ↓","Wertdifferenz % ↓","Marktpotenzial (Indikator) ↓","Bekannter Preis / Fl. ↓","Bekannter Preis / Fl. ↑"};
     static final String EXPLANATION="Orientierungsindikator aus belegten 100-Punkte-Wertungen (60 %) und verbleibendem Trinkfenster (40 %; max. 20 Jahre). Benötigt einen Marktwert oder eine Preisreferenz sowie eine belegte Reifeangabe. Keine Preisprognose: historische Marktpreise, Nachfrage und Seltenheit sind nicht enthalten.";
+    private static final String[] SHORT_LABELS={"Name A–Z","Trinkreife","Jahrgang","Herkunft","Produzent","Lagerort","Entnahme",
+        "Marktwert ↓","Marktwert ↑","Kaufpreis ↓","Kaufpreis ↑","Gesamtwert","Differenz CHF","Differenz %","Potenzial","Preis ↓","Preis ↑"};
+    static String shortLabel(int sort){return SHORT_LABELS[clamp(sort)];}
     static boolean isMarket(int sort){return sort>=MARKET_DESC&&sort<LABELS.length;}
     static int clamp(int sort){return Math.max(0,Math.min(LABELS.length-1,sort));}
     static Long total(List<Bottle> group,Function<Bottle,Long> field){
