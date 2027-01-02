@@ -39,13 +39,13 @@ jobs:
           python3 android/tests/test_schema.py
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '8.13'
       - name: Set up Android SDK command-line tools
         uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
       - name: Assemble isolated preview first
-        run: gradle -p android --no-daemon :app:testDebugUnitTest :app:assemblePreview
+        run: gradle -p android --no-daemon --stacktrace :app:testDebugUnitTest :app:assemblePreview
       - name: Verify isolated preview package and signature
         run: |
           APK=android/app/build/outputs/apk/preview/app-preview.apk
@@ -60,7 +60,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Assemble normal package for existing signing certificate
-        run: gradle -p android --no-daemon :app:assembleDebug
+        run: gradle -p android --no-daemon --stacktrace :app:assembleDebug
       - name: Verify APK signature
         run: |
           APK=android/app/build/outputs/apk/debug/app-debug.apk
