@@ -130,7 +130,7 @@ public class PriceResearchTest {
         Bottle a=bottle(2016,750,"Privat");
         Bottle b=bottle(2018,750,"Jahrgang");
         JSONObject root=new JSONObject().put("format","kellerklar-price-research").put("items",new JSONArray()
-            .put(new JSONObject().put("id",ResearchKey.id(a)).put("low",35)
+            .put(new JSONObject().put("id",ResearchKey.id(a)).put("low",35).put("estimate",JSONObject.NULL)
                 .put("source","https://example.test/offer").put("date","2027-01-02")));
         String raw=root.toString();
         PriceResearch.ImportTarget found=PriceResearch.resolveImportTarget(raw,Arrays.asList(a,b),"Jahrgang");
