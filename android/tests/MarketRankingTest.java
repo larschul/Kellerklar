@@ -28,6 +28,9 @@ public final class MarketRankingTest {
         a.drinkWindowEvidence="";eq(metric(two,MarketRanking.POTENTIAL),null);
         a.drinkWindowEvidence="Test";a.drinkUntil=2026;eq(MarketRanking.potential(a,2027,95d),57d);
         eq(MarketRanking.clamp(14),14);eq(MarketRanking.clamp(200),16);
+        for(int sort=0;sort<MarketRanking.LABELS.length;sort++)if(MarketRanking.shortLabel(sort).isEmpty())throw new AssertionError("Missing sort label");
+        eq(MarketRanking.shortLabel(MarketRanking.BEST_PRICE_DESC),"Preis ↓");eq(MarketRanking.shortLabel(MarketRanking.POTENTIAL),"Potenzial");
+        eq(MarketRanking.shortLabel(-1),"Name A–Z");eq(MarketRanking.shortLabel(200),"Preis ↑");
         System.out.println("Market ranking checks passed: complete group totals, per-bottle means, gains, unknowns last, and transparent potential.");
     }
 }
