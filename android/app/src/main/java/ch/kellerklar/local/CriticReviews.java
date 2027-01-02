@@ -46,6 +46,24 @@ final class CriticReviews {
         }
         return clean(new JSONArray(unique.values()).toString());
     }
+    /** Average of explicit 100-point scores; range midpoints, plus signs ignored.
+     * Other rating scales and awards are intentionally not converted. */
+    static Double averageHundred(String raw) {
+        try {
+            JSONArray reviews=new JSONArray(clean(raw));double sum=0;int count=0;
+            java.util.regex.Pattern pattern=java.util.regex.Pattern.compile(
+                "^([0-9]{1,3}(?:[.,][0-9]+)?)(?:\\s*[-–—]\\s*([0-9]{1,3}(?:[.,][0-9]+)?))?\\+?\\s*(?:/\\s*100|Punkte|points)$",
+                java.util.regex.Pattern.CASE_INSENSITIVE);
+            for(int i=0;i<reviews.length();i++){
+                String score=reviews.getJSONObject(i).getString("score").trim();
+                java.util.regex.Matcher m=pattern.matcher(score);if(!m.matches())continue;
+                double a=Double.parseDouble(m.group(1).replace(',','.'));
+                double b=m.group(2)==null?a:Double.parseDouble(m.group(2).replace(',','.'));
+                if(a<0||b<a||b>100)continue;sum+=(a+b)/2;count++;
+            }
+            return count==0?null:sum/count;
+        }catch(Exception ignored){return null;}
+    }
     static String firstScore(String raw) {
         try{JSONArray reviews=new JSONArray(clean(raw));for(int i=0;i<reviews.length();i++){String score=reviews.getJSONObject(i).getString("score");if(!score.isEmpty())return score;}}catch(Exception ignored){}
         return "";

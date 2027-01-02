@@ -1,4 +1,4 @@
-name: Kellerklar Android alpha
+name: Kellerklar Android
 on:
   push:
     branches: [kellerklar/android-local-v0.1]
@@ -14,7 +14,7 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  android-alpha:
+  android:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -37,6 +37,10 @@ jobs:
           javac -cp /tmp/kellerklar-tests -d /tmp/kellerklar-tests android/app/src/main/java/ch/kellerklar/local/ResearchQueue.java android/tests/ResearchQueueTest.java
           java -cp /tmp/kellerklar-tests ch.kellerklar.local.ResearchQueueTest
           python3 android/tests/test_schema.py
+      - name: Verify price and market ranking
+        run: |
+          javac -cp /tmp/kellerklar-tests -d /tmp/kellerklar-tests android/app/src/main/java/ch/kellerklar/local/MarketRanking.java android/tests/MarketRankingTest.java
+          java -cp /tmp/kellerklar-tests ch.kellerklar.local.MarketRankingTest
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
@@ -44,24 +48,9 @@ jobs:
         uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
-      - name: Assemble isolated preview first
-        run: gradle -p android --no-daemon --stacktrace :app:testDebugUnitTest :app:assemblePreview
-      - name: Verify isolated preview package and signature
-        run: |
-          APK=android/app/build/outputs/apk/preview/app-preview.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" > /tmp/kellerklar-preview-badging.txt
-          grep -F "package: name='ch.kellerklar.local.preview'" /tmp/kellerklar-preview-badging.txt
-          grep -F "application-label:'Kellerklar Test'" /tmp/kellerklar-preview-badging.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Kellerklar-0.41-alpha-preview
-          path: android/app/build/outputs/apk/preview/app-preview.apk
-          if-no-files-found: error
-          retention-days: 7
-      - name: Assemble normal package for existing signing certificate
-        run: gradle -p android --no-daemon --stacktrace :app:assembleDebug
-      - name: Verify APK signature
+      - name: Assemble only the regular package for existing signing certificate
+        run: gradle -p android --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug
+      - name: Verify build input (not approved for installation)
         run: |
           APK=android/app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
@@ -70,7 +59,7 @@ jobs:
           grep -F "application-label:'Kellerklar'" /tmp/kellerklar-main-badging.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Kellerklar-0.41-alpha-debug
+          name: Kellerklar-0.42-signing-input
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7

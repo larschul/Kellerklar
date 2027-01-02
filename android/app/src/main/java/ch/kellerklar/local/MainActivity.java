@@ -101,6 +101,7 @@ public final class MainActivity extends Activity {
     private final String[] filterNames={"Land","Region","Weintyp","Rebsorten","Regal","Jahrgang","Fach / Platz","Produzent","Marktwert","Datenqualität","Kaufquelle"};
     private String[] filters=new String[filterNames.length];
     private int maturityFilter=0, sortOrder=0;
+    private Button sortButton;
     private Button filterButton;
     private LinearLayout activeFilterStrip,quickTypeStrip;
     private static final class InventorySession {
@@ -144,7 +145,7 @@ public final class MainActivity extends Activity {
             history=state.getBoolean("history");dashboard=state.getBoolean("dashboard",!history);dashboardRack=state.getString("dashboardRack"); query=state.getString("query","");selectedCellar=state.getString("selectedCellar");
             String[] saved=state.getStringArray("filters");
             if(saved!=null&&saved.length==filters.length)filters=saved;
-            maturityFilter=state.getInt("maturityFilter"); sortOrder=state.getInt("sortOrder");
+            maturityFilter=state.getInt("maturityFilter"); sortOrder=MarketRanking.clamp(state.getInt("sortOrder"));
         }
         if(state!=null&&state.getBoolean("editing")) {
             Bottle b=new Bottle(); long id=state.getLong("bottleId");
@@ -469,8 +470,8 @@ public final class MainActivity extends Activity {
             LinearLayout tools=horizontal();
             filterButton=button("Filter",false,this::filterDialog);
             tools.addView(filterButton,new LinearLayout.LayoutParams(0,dp(42),1));
-            Button sort=button("Sortierung",false,this::sortDialog);
-            LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,dp(42),1);cp.setMarginStart(dp(8));tools.addView(sort,cp);
+            sortButton=button("Sortierung",false,this::sortDialog);sortButton.setTextSize(12);
+            LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,dp(42),1);cp.setMarginStart(dp(8));tools.addView(sortButton,cp);
             Button presets=button("Gespeichert",false,this::savedFilterMenu);presets.setTextSize(12);LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(0,dp(42),1);pp.setMarginStart(dp(6));tools.addView(presets,pp);
             root.addView(tools);gap(root,5);
             HorizontalScrollView types=new HorizontalScrollView(this);types.setHorizontalScrollBarEnabled(false);
@@ -569,8 +570,7 @@ public final class MainActivity extends Activity {
         gap(root,8);mainNav();
     }
     private void sortDialog(){
-        String[] options={"Weinname A–Z","Trinkpriorität (Ende zuerst)","Jahrgang (älteste zuerst)","Land / Region","Produzent A–Z","Keller / Regal / Platz","Entnahmedatum (neueste zuerst)"};
-        new AlertDialog.Builder(this).setTitle("Sortierung").setSingleChoiceItems(options,sortOrder,(d,w)->{
+        new AlertDialog.Builder(this).setTitle("Sortierung").setSingleChoiceItems(MarketRanking.LABELS,sortOrder,(d,w)->{
             sortOrder=w;d.dismiss();resetResults();
         }).setNegativeButton("Abbrechen",null).show();
     }
@@ -633,7 +633,7 @@ public final class MainActivity extends Activity {
             for(int i=0;i<records.length()&&i<40;i++){
                 org.json.JSONObject o=records.getJSONObject(i);String[] criteria=new String[filterNames.length];org.json.JSONArray values=o.getJSONArray("filters");
                 for(int j=0;j<Math.min(criteria.length,values.length());j++)if(!values.isNull(j))criteria[j]=values.getString(j);
-                int maturity=Math.max(0,Math.min(Bottle.MATURITY_FILTERS.length-1,o.optInt("maturity",0))),sort=Math.max(0,Math.min(6,o.optInt("sort",0)));
+                int maturity=Math.max(0,Math.min(Bottle.MATURITY_FILTERS.length-1,o.optInt("maturity",0))),sort=MarketRanking.clamp(o.optInt("sort",0));
                 stored.add(new FilterPreset(o.getString("id"),o.getString("name"),o.optString("query",""),criteria,maturity,sort,o.optBoolean("history",false)));
             }
         }catch(Exception ignored){}
@@ -837,6 +837,27 @@ public final class MainActivity extends Activity {
         }
         hero.setOnClickListener(v->openInventory(false));hero.setFocusable(true);list.addView(hero);gap(list,10);
     }
+    private void openMarketRanking(int sort){
+        racksPage=false;dashboard=false;statistics=false;morePage=false;history=false;query="";
+        Arrays.fill(filters,null);maturityFilter=0;sortOrder=sort;inventoryScroll=0;inventoryLimit=PAGE_SIZE;home();
+    }
+    private void marketRankings(List<Bottle> stock,int year){
+        List<List<Bottle>> groups=InventoryGroups.cards(stock,true);
+        LinearLayout card=dashboardCard(list);sectionTitle(card,"Wertvollste Weine","Alle",()->openMarketRanking(MarketRanking.MARKET_DESC));
+        marketTop(card,groups,MarketRanking.MARKET_DESC,year);
+        gap(card,10);sectionTitle(card,"Marktpotenzial","Alle",()->openMarketRanking(MarketRanking.POTENTIAL));
+        marketTop(card,groups,MarketRanking.POTENTIAL,year);
+        card.addView(label("Indikator aus Kritik und Trinkfenster, keine Renditeprognose.",12,MUTED,false));
+    }
+    private void marketTop(LinearLayout card,List<List<Bottle>> groups,int sort,int year){
+        int count=0;for(List<Bottle> group:MarketRanking.sorted(groups,sort,year,b->CriticReviews.averageHundred(b.criticReviews))){
+            if(MarketRanking.metric(group,sort,year,b->CriticReviews.averageHundred(b.criticReviews))==null)continue;
+            Bottle b=group.get(0);TextView row=label(b.name+(b.vintage==null?"":" "+b.vintage)+" · "+(b.producer.isEmpty()?"":b.producer+" · ")+marketMetric(group,sort,year),13,INK,true);
+            row.setPadding(dp(4),dp(7),dp(4),dp(7));row.setOnClickListener(v->galleryDetails(group));card.addView(row);
+            if(++count==3)break;
+        }
+        if(count==0)card.addView(label("Noch keine ausreichend vollständigen Angaben.",13,MUTED,false));
+    }
     private void renderStart(){
         int year=Calendar.getInstance().get(Calendar.YEAR);
         DashboardStats.Summary d=DashboardStats.summarize(bottles,selectedCellar,null,year);
@@ -867,10 +888,10 @@ public final class MainActivity extends Activity {
                 case "neu":dashboardRecent(false,pending);break;
                 case "archiv":dashboardRecent(true,pending);break;
                 case "markt":{
-                    if(combinedMarket)break;
+                    if(combinedMarket){marketRankings(d.stock,year);break;}
                     LinearLayout card=dashboardCard(list);card.addView(label(d.valued==d.bottles&&d.bottles>0?"Geschätzter Gesamtmarktwert":"Marktwert · erfasster Teil",17,WINE,true));card.addView(label(d.valued==0?"Noch nicht bewertet":DashboardStats.money(d.marketCents),26,WINE,true));
                     card.addView(label(d.valued+" / "+d.bottles+" Flaschen bewertet",13,MUTED,false));gap(card,5);progressBar(card,d.valued,d.bottles,WINE,6);
-                    addButton(card,"Statistik & Auswertungen",false,()->{dashboard=true;statistics=true;dashboardRack=null;home();});break;
+                    addButton(card,"Statistik & Auswertungen",false,()->{dashboard=true;statistics=true;dashboardRack=null;home();});marketRankings(d.stock,year);break;
                 }
                 case "recherche":{
                     LinearLayout card=dashboardCard(list);sectionTitle(card,"Recherchefortschritt",null,null);
@@ -2621,10 +2642,20 @@ public final class MainActivity extends Activity {
         filterButton.setText("Filter"+(activeFilters()==0?"":" ("+activeFilters()+")"));renderActiveFilters();
         int found=matches.size();
         boolean combined=!history&&uiPrefs().getBoolean("groupWines:"+scopeKey(),true);
-        List<List<Bottle>> cards=InventoryGroups.cards(matches,combined);
+        List<List<Bottle>> groupedCards=InventoryGroups.cards(matches,combined);
+        final List<List<Bottle>> cards=MarketRanking.isMarket(sortOrder)?MarketRanking.sorted(groupedCards,sortOrder,now,b->CriticReviews.averageHundred(b.criticReviews)):groupedCards;
+        if(sortButton!=null)sortButton.setText(sortOrder==0?"Sortierung":"Sortierung ✓");
         HashSet<Long> availablePhotos=db.photoIds();
         LinearLayout resultsHeader=horizontal();resultsHeader.setGravity(android.view.Gravity.CENTER_VERTICAL);
         list.addView(label(found+" "+(found==1?"Flasche":"Flaschen")+" · "+cards.size()+" "+(cards.size()==1?"Eintrag":"Einträge"),14,MUTED,true));
+        if(MarketRanking.isMarket(sortOrder)){
+            list.addView(label(MarketRanking.LABELS[sortOrder]+" · fehlende Angaben zuletzt",12,WINE,true));
+            if(sortOrder==MarketRanking.POTENTIAL){
+                TextView explain=label("Was bedeutet Marktpotenzial?  ⓘ",12,MUTED,true);
+                explain.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Marktpotenzial").setMessage(MarketRanking.EXPLANATION).setPositiveButton("OK",null).show());
+                list.addView(explain);
+            }
+        }
         boolean gallery=uiPrefs().getBoolean("gallery:"+scopeKey(),false);
         if(found>0){
             Button display=button("Ansicht",false,()->inventoryDisplayMenu());display.setTextSize(12);display.setPadding(dp(6),0,dp(6),0);
@@ -2668,6 +2699,7 @@ public final class MainActivity extends Activity {
                 TextView type=singleLine(rackType(b),11,MUTED,true);LinearLayout.LayoutParams typeParams=new LinearLayout.LayoutParams(-2,-2);typeParams.setMarginStart(dp(4));status.addView(type,typeParams);
                 TextView maturity=singleLine(" · "+groupMaturity(group,now),11,groupMaturityColor(group,now),false);status.addView(maturity,new LinearLayout.LayoutParams(0,-2,1));info.addView(status);
             }
+            if(MarketRanking.isMarket(sortOrder))info.addView(label(marketMetric(group,sortOrder,now),13,WINE,true));
             String insight=researchBrief(group);
             if(showWineField("research")&&!insight.isEmpty()){TextView researchLine=label(insight,12,WINE,true);researchLine.setMaxLines(2);researchLine.setEllipsize(android.text.TextUtils.TruncateAt.END);info.addView(researchLine);}
             content.addView(info,new LinearLayout.LayoutParams(0,-2,1));
@@ -2703,6 +2735,7 @@ public final class MainActivity extends Activity {
                 TextView producer=label(b.producer.isEmpty()?"Produzent unbekannt":b.producer,12,MUTED,false);producer.setSingleLine(true);producer.setEllipsize(android.text.TextUtils.TruncateAt.END);if(showWineField("origin"))tile.addView(producer);
                 TextView location=label(groupLocation(group,selectedCellar==null),11,MUTED,false);location.setSingleLine(true);location.setEllipsize(android.text.TextUtils.TruncateAt.END);if(showWineField("location"))tile.addView(location);
                 if(!history&&showWineField("maturity")){TextView priority=label(groupMaturity(group,year),11,groupMaturityColor(group,year),true);priority.setSingleLine(true);priority.setEllipsize(android.text.TextUtils.TruncateAt.END);tile.addView(priority);}
+                if(MarketRanking.isMarket(sortOrder))tile.addView(label(marketMetric(group,sortOrder,year),12,WINE,true));
                 String insight=researchBrief(group);if(showWineField("research")&&!insight.isEmpty())tile.addView(singleLine(insight,11,WINE,true));
                 tile.setFocusable(true);tile.setContentDescription(b.name+" "+(b.vintage==null?"NV":b.vintage)+", Details öffnen");tile.setOnClickListener(v->galleryDetails(group));
                 tile.setOnLongClickListener(v->{selectBulk(cards);return true;});
@@ -2741,6 +2774,25 @@ public final class MainActivity extends Activity {
     }
     private int groupMaturityColor(List<Bottle> group,int year){
         return InventoryGroups.sameDrinkingWindow(group)?priorityColor(group.get(0),year):MUTED;
+    }
+    private String marketMetric(List<Bottle> group,int sort,int year){
+        Double value=MarketRanking.metric(group,sort,year,b->CriticReviews.averageHundred(b.criticReviews));
+        if(value==null)return "Nicht vollständig erfasst";
+        switch(sort){
+            case MarketRanking.POTENTIAL:return Math.round(value)+"/100 · Indikator";
+            case MarketRanking.CHANGE_PERCENT:return String.format(java.util.Locale.forLanguageTag("de-CH"),"%+.1f %%",value);
+            case MarketRanking.CHANGE_CENTS:return (value>0?"+":"")+DashboardStats.money(Math.round(value))+" Differenz";
+            case MarketRanking.TOTAL_DESC:return DashboardStats.money(Math.round(value))+" gesamt · geschätzt";
+            case MarketRanking.PURCHASE_ASC:case MarketRanking.PURCHASE_DESC:return DashboardStats.money(Math.round(value))+" Kauf / Fl.";
+            default:return DashboardStats.money(Math.round(value))+" / Fl. · geschätzt";
+        }
+    }
+    private void marketDetails(LinearLayout body,List<Bottle> group,int year){
+        gap(body,7);body.addView(label("Gesamtmarktwert: "+marketMetric(group,MarketRanking.TOTAL_DESC,year),13,INK,true));
+        body.addView(label("Differenz zum Kauf: "+marketMetric(group,MarketRanking.CHANGE_CENTS,year)+" · "+marketMetric(group,MarketRanking.CHANGE_PERCENT,year),13,MUTED,false));
+        body.addView(label("Marktpotenzial: "+marketMetric(group,MarketRanking.POTENTIAL,year),13,INK,true));
+        TextView help=label("Grundlage des Indikators  ⓘ",12,MUTED,true);
+        help.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Marktpotenzial").setMessage(MarketRanking.EXPLANATION).setPositiveButton("OK",null).show());body.addView(help);
     }
     private String researchBrief(List<Bottle> group){
         Bottle b=group.get(0);
@@ -2837,6 +2889,7 @@ public final class MainActivity extends Activity {
             research.addView(label("Die einzelnen Flaschen haben unterschiedliche oder noch fehlende Rechercheangaben.",14,MUTED,false));
             addButton(research,"Angaben einer Flasche ansehen",false,()->chooseBottle(group,"Flasche wählen",x->{detail.dismiss();galleryDetails(Collections.singletonList(x),refresh,editBottle,findBottle,rackContext);}));
         }
+        marketDetails(research,group,year);
         boolean different=!InventoryGroups.same(group,x->x.grapes)||!InventoryGroups.same(group,x->x.priceCents)||!InventoryGroups.same(group,x->x.purchaseSource)||!InventoryGroups.same(group,x->x.notes);
         LinearLayout facts=collapsible(body,"Weitere Weindaten & Notizen",group.size()==1);
         if(InventoryGroups.same(group,x->x.grapes)&&!b.grapes.isEmpty())facts.addView(label("Rebsorten: "+b.grapes,14,INK,false));
