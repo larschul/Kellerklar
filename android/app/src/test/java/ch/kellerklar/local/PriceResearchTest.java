@@ -85,7 +85,7 @@ public class PriceResearchTest {
         for(int i=0;i<178;i++){
             Bottle b=bottle(2016,750,"Privatkeller");b.name="Wine "+i;stock.add(b);
             Bottle second=bottle(2016,750,"Privatkeller");second.name=b.name;stock.add(second);
-            rows.put(new JSONObject().put("id",ResearchKey.id(b)).put("low",45)
+            rows.put(new JSONObject().put("id",ResearchKey.id(b)).put("low",45).put("estimate",JSONObject.NULL)
                 .put("source","https://example.test/offer "+ "x".repeat(850)).put("date","2027-01-02"));
         }
         String raw=new JSONObject().put("format","kellerklar-price-research").put("items",rows).toString();
