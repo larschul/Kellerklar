@@ -11,7 +11,7 @@ final class MarketRanking {
     static final String[] LABELS={"Weinname A–Z","Trinkpriorität (Ende zuerst)","Jahrgang (älteste zuerst)",
         "Land / Region","Produzent A–Z","Keller / Regal / Platz","Entnahmedatum (neueste zuerst)",
         "Marktwert / Fl. ↓","Marktwert / Fl. ↑","Kaufpreis / Fl. ↓","Kaufpreis / Fl. ↑",
-        "Gesamtmarktwert ↓","Wertdifferenz CHF ↓","Wertdifferenz % ↓","Marktpotenzial (Indikator) ↓","Bester verfügbarer Preis / Fl. ↓","Bester verfügbarer Preis / Fl. ↑"};
+        "Gesamtmarktwert ↓","Wertdifferenz CHF ↓","Wertdifferenz % ↓","Marktpotenzial (Indikator) ↓","Bekannter Preis / Fl. ↓","Bekannter Preis / Fl. ↑"};
     static final String EXPLANATION="Orientierungsindikator aus belegten 100-Punkte-Wertungen (60 %) und verbleibendem Trinkfenster (40 %; max. 20 Jahre). Benötigt einen Marktwert oder eine Preisreferenz sowie eine belegte Reifeangabe. Keine Preisprognose: historische Marktpreise, Nachfrage und Seltenheit sind nicht enthalten.";
     static boolean isMarket(int sort){return sort>=MARKET_DESC&&sort<LABELS.length;}
     static int clamp(int sort){return Math.max(0,Math.min(LABELS.length-1,sort));}
