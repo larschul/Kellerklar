@@ -75,8 +75,41 @@ public class PriceResearchTest {
             .put("critics",new JSONArray()).put("window",JSONObject.NULL);
         JSONObject raw=new JSONObject().put("format","kellerklar-price-research").put("items",new JSONArray().put(noHit).put(foreign));
         PriceResearch.Batch result=PriceResearch.parseBatch(raw.toString(),PriceResearch.groups(List.of(b,other),"Privatkeller",false));
-        assertTrue(result.proposals.isEmpty());assertEquals(1,result.noResults.size());
+        assertTrue(result.proposals.isEmpty());assertEquals(1,result.noResults.size());assertEquals(2,result.total);assertEquals(1,result.unmatched);
         assertSame(b,result.noResults.get(0).get(0));assertNull(b.drinkFrom);assertNull(b.marketValueCents);
         assertEquals("[]",b.criticReviews);
+    }
+
+    @Test public void fullCellarImportExceedsFormerLimits() throws Exception {
+        List<Bottle> stock=new ArrayList<>();JSONArray rows=new JSONArray();
+        for(int i=0;i<178;i++){
+            Bottle b=bottle(2016,750,"Privatkeller");b.name="Wine "+i;stock.add(b);
+            Bottle second=bottle(2016,750,"Privatkeller");second.name=b.name;stock.add(second);
+            rows.put(new JSONObject().put("id",ResearchKey.id(b)).put("low",45)
+                .put("source","https://example.test/offer "+ "x".repeat(850)).put("date","2027-01-02"));
+        }
+        String raw=new JSONObject().put("format","kellerklar-price-research").put("items",rows).toString();
+        assertTrue(raw.length()>150000);
+        PriceResearch.Batch batch=PriceResearch.parseBatch("\uFEFF"+raw,PriceResearch.groups(stock,"Privatkeller",false));
+        assertEquals(178,batch.total);assertEquals(178,batch.proposals.size());assertEquals(0,batch.unmatched);
+        assertEquals(356,batch.proposals.stream().mapToInt(p->p.group.size()).sum());
+        assertTrue(PriceResearch.changes(stock.get(0),batch.proposals.get(0).value).market);
+        rows.put(rows.getJSONObject(0));
+        try{PriceResearch.parseBatch(new JSONObject().put("format","kellerklar-price-research").put("items",rows).toString(),PriceResearch.groups(stock,null,false));fail("Duplicate ID accepted");}
+        catch(IllegalArgumentException expected){}
+    }
+    @Test public void mergePreservesManualWindowAndExistingEstimateAndIsIdempotent() throws Exception {
+        Bottle old=bottle(2016,750,"Privatkeller"),incoming=bottle(2016,750,"Privatkeller");
+        old.marketValueCents=5000L;old.marketLowCents=4500L;old.marketAsOf="2027-01-01";old.marketSource="https://example.test/old";old.drinkFrom=2025;old.drinkUntil=2032;
+        incoming.marketLowCents=4000L;incoming.marketAsOf="2027-01-02";incoming.marketSource="https://example.test/new";incoming.drinkFrom=2027;incoming.drinkUntil=2037;incoming.drinkWindowEvidence="Example";
+        assertFalse(PriceResearch.changes(old,incoming).any());
+        incoming.marketValueCents=5500L;incoming.marketAsOf="2026-12-31";
+        assertFalse(PriceResearch.changes(old,incoming).any());
+        incoming.marketAsOf="2027-01-02";
+        assertTrue(PriceResearch.changes(old,incoming).market);
+        assertFalse(PriceResearch.changes(old,incoming).window);
+        assertFalse(PriceResearch.changes(incoming,incoming).any());
+        PriceResearch.Coverage c=PriceResearch.Coverage.of(PriceResearch.groups(Arrays.asList(old,incoming),null,false));
+        assertEquals(1,c.total);assertEquals(1,c.references);assertEquals(1,c.estimates);assertEquals(1,c.windows);assertEquals(0,c.complete);
     }
 }

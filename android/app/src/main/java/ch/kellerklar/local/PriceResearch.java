@@ -6,6 +6,52 @@ import org.json.*;
 
 /** Explicit opt-in exchange with the user's research assistant. Does not send network requests. */
 final class PriceResearch {
+    // Export remains a small research assignment; the result import can contain a complete cellar.
+    static final int MAX_IMPORT_CHARS=4_000_000, MAX_IMPORT_ITEMS=2_000;
+
+    static final class Coverage {
+        int total, any, complete, critics, windows, references, estimates;
+        static Coverage of(LinkedHashMap<String,List<Bottle>> groups) {
+            Coverage c=new Coverage();c.total=groups.size();
+            for(List<Bottle> group:groups.values()){
+                boolean critic=true,window=true,reference=true,estimate=true,any=false;
+                for(Bottle b:group){
+                    boolean bc=b.criticReviews!=null&&!b.criticReviews.trim().isEmpty()&&!"[]".equals(b.criticReviews);
+                    boolean bw=b.drinkFrom!=null&&b.drinkUntil!=null;
+                    boolean br=b.marketLowCents!=null;
+                    boolean be=b.marketValueCents!=null;
+                    critic&=bc;window&=bw;reference&=br;estimate&=be;any|=bc||bw||br||be;
+                }
+                if(critic)c.critics++;if(window)c.windows++;if(reference)c.references++;if(estimate)c.estimates++;
+                if(critic&&window&&estimate)c.complete++;if(any)c.any++;
+            }
+            return c;
+        }
+    }
+
+    /** The same non-destructive merge is used for preview and transaction; reimports are idempotent. */
+    static final class Change {
+        final boolean market,window;final String reviews;
+        Change(boolean m,boolean w,String r){market=m;window=w;reviews=r;}
+        boolean any(){return market||window||reviews!=null;}
+    }
+    static Change changes(Bottle old,Bottle incoming) throws JSONException {
+        boolean hasIncomingMarket=incoming.marketValueCents!=null||incoming.marketLowCents!=null;
+        boolean newerOrSame=old.marketAsOf==null||old.marketAsOf.isEmpty()||incoming.marketAsOf.compareTo(old.marketAsOf)>=0;
+        boolean market=hasIncomingMarket&&newerOrSame
+            &&(incoming.marketValueCents!=null||old.marketValueCents==null)
+            &&(!Objects.equals(old.marketLowCents,incoming.marketLowCents)||!Objects.equals(old.marketValueCents,incoming.marketValueCents)
+                ||!Objects.equals(old.marketSource,incoming.marketSource)||!Objects.equals(old.marketAsOf,incoming.marketAsOf));
+        boolean window=incoming.drinkFrom!=null&&incoming.drinkUntil!=null&&!incoming.drinkWindowEvidence.isEmpty()
+            &&old.drinkFrom==null&&old.drinkUntil==null;
+        String reviews=null;
+        if(!"[]".equals(incoming.criticReviews)){
+            String cleaned=CriticReviews.clean(old.criticReviews);
+            String merged=CriticReviews.merge(cleaned,incoming.criticReviews);
+            if(!cleaned.equals(merged))reviews=merged;
+        }
+        return new Change(market,window,reviews);
+    }
     static LinkedHashMap<String,List<Bottle>> groups(List<Bottle> source,String cellar,boolean missingOnly){
         LinkedHashMap<String,List<Bottle>> result=new LinkedHashMap<>();
         for(Bottle b:source)if(!b.consumed&&!b.isPendingLabel()&&b.vintage!=null&&!Bottle.normalize(b.name).isEmpty()&&!Bottle.normalize(b.producer).isEmpty()&&Bottle.matchesValue(b.cellar,cellar))
@@ -33,8 +79,11 @@ final class PriceResearch {
     static final class Proposal{
         final List<Bottle> group;final Bottle value;
         Proposal(List<Bottle> g,Bottle v){group=g;value=v;}
+        String identity(){
+            Bottle b=group.get(0);return b.name+" · "+b.producer+" · "+b.vintage+" · "+(b.bottleMl==null?"Format offen":b.bottleMl+" ml")+" ("+group.size()+" Fl.)";
+        }
         String title(){
-            Bottle b=group.get(0);StringBuilder out=new StringBuilder(b.name+" · "+b.producer+" · "+b.vintage+" · "+(b.bottleMl==null?"Format offen":b.bottleMl+" ml")+" ("+group.size()+" Fl.)");
+            StringBuilder out=new StringBuilder(identity());
             if(value.marketLowCents!=null||value.marketValueCents!=null)out.append("\nAngebot CHF ").append(value.marketLowCents==null?"—":Bottle.price(value.marketLowCents)).append(" | Schätzung CHF ").append(value.marketValueCents==null?"—":Bottle.price(value.marketValueCents)).append("\n").append(value.marketSource).append(" · ").append(value.marketAsOf);
             if(value.drinkFrom!=null)out.append("\nEmpfohlenes Trinkfenster: ").append(value.drinkFrom).append("–").append(value.drinkUntil).append("\n").append(value.drinkWindowEvidence);
             String reviews=CriticReviews.display(value.criticReviews,true);if(!reviews.isEmpty())out.append("\n").append(reviews);return out.toString();
@@ -48,24 +97,32 @@ final class PriceResearch {
     static final class Batch {
         final List<Proposal> proposals;
         final List<List<Bottle>> noResults;
-        Batch(List<Proposal> proposals,List<List<Bottle>> noResults){this.proposals=proposals;this.noResults=noResults;}
+        final int total, unmatched;
+        Batch(List<Proposal> proposals,List<List<Bottle>> noResults,int total,int unmatched){
+            this.proposals=proposals;this.noResults=noResults;this.total=total;this.unmatched=unmatched;
+        }
     }
     static List<Proposal> parse(String raw,LinkedHashMap<String,List<Bottle>> groups) throws JSONException {
         return parseBatch(raw,groups).proposals;
     }
     static Batch parseBatch(String raw,LinkedHashMap<String,List<Bottle>> groups) throws JSONException {
+        if(raw==null||raw.length()>MAX_IMPORT_CHARS)throw new IllegalArgumentException("Recherchedatei zu gross (max. 4 Mio. Zeichen).");
         String s=raw.trim();
+        if(s.startsWith("\uFEFF"))s=s.substring(1).trim();
         if(s.startsWith("```")){int a=s.indexOf('\n'),z=s.lastIndexOf("```");if(a<0||z<=a)throw new IllegalArgumentException("Unvollständiger JSON-Codeblock.");s=s.substring(a+1,z).trim();}
-        if(s.length()>150000)throw new IllegalArgumentException("Zu viele Vorschläge; in kleineren Gruppen importieren.");
+
         JSONObject root=new JSONObject(s);
         if(!"kellerklar-price-research".equals(root.optString("format")))throw new IllegalArgumentException("Kein Kellerklar-Rechercheformat.");
-        JSONArray items=root.getJSONArray("items");if(items.length()>40)throw new IllegalArgumentException("Maximal 40 Vorschläge pro Import.");
+        JSONArray items=root.getJSONArray("items");if(items.length()>MAX_IMPORT_ITEMS)throw new IllegalArgumentException("Maximal "+MAX_IMPORT_ITEMS+" Weinpositionen pro Import.");
+        int unmatched=0;
         HashSet<String> seen=new HashSet<>();ArrayList<Proposal> result=new ArrayList<>();ArrayList<List<Bottle>> noResults=new ArrayList<>();
         for(int i=0;i<items.length();i++){
             JSONObject row=items.getJSONObject(i);String key=row.getString("id");
+            if(!key.matches("[0-9a-f]{32}"))throw new IllegalArgumentException("Ungültige Recherche-ID in Position "+(i+1)+".");
             if(!seen.add(key))throw new IllegalArgumentException("Doppelte Recherche-ID.");
             List<Bottle> group=groups.get(key);
-            if(group==null)continue;
+            if(group==null){unmatched++;continue;}
+            try {
             Bottle b=group.get(0).additionalVintage(group.get(0).vintage);
             b.marketLowCents=price(row,"low");b.marketValueCents=price(row,"estimate");
             b.criticReviews=row.has("critics")&&!row.isNull("critics")?CriticReviews.clean(row.getJSONArray("critics").toString()):"[]";
@@ -86,7 +143,11 @@ final class PriceResearch {
             }
             if(b.marketLowCents==null&&b.marketValueCents==null&&"[]".equals(b.criticReviews)&&b.drinkFrom==null){noResults.add(group);continue;}
             b.validate();result.add(new Proposal(group,b));
+            }catch(IllegalArgumentException|JSONException ex){
+                Bottle exemplar=group.get(0);
+                throw new IllegalArgumentException("Position "+(i+1)+" · "+exemplar.name+" "+exemplar.vintage+": "+ex.getMessage(),ex);
+            }
         }
-        return new Batch(result,noResults);
+        return new Batch(result,noResults,items.length(),unmatched);
     }
 }

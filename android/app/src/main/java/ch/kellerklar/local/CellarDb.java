@@ -254,9 +254,9 @@ final class CellarDb extends SQLiteOpenHelper {
         }finally{db.endTransaction();}
     }
     /** Apply confirmed proposals atomically, without replacing existing drinking windows or physical stock. */
-    void updateResearch(List<List<Bottle>> groups,List<Bottle> results) throws Exception {
+    int updateResearch(List<List<Bottle>> groups,List<Bottle> results) throws Exception {
         if(groups.isEmpty()||groups.size()!=results.size())throw new IllegalArgumentException("Ungültige Recherche.");
-        SQLiteDatabase sql=getWritableDatabase();sql.beginTransaction();
+        int changed=0;SQLiteDatabase sql=getWritableDatabase();sql.beginTransaction();
         try{
             java.util.Map<Long,Bottle> current=new java.util.HashMap<>();for(Bottle b:list())current.put(b.id,b);
             HashSet<Long> seen=new HashSet<>();
@@ -268,21 +268,24 @@ final class CellarDb extends SQLiteOpenHelper {
                             ||!ResearchKey.id(v).equals(ResearchKey.id(b))||!Bottle.matchesValue(old.cellar,b.cellar))
                         throw new IllegalStateException("Bestand hat sich geändert. Recherche nicht gespeichert.");
                     ContentValues patch=new ContentValues();
-                    // Never discard a previous market estimate when the research found only one offer.
-                    if(v.marketValueCents!=null||(v.marketLowCents!=null&&b.marketValueCents==null)){
+                    PriceResearch.Change change=PriceResearch.changes(b,v);
+                    if(change.market){
                         patch.put("marketLowCents",v.marketLowCents);patch.put("marketValueCents",v.marketValueCents);
                         patch.put("marketSource",v.marketSource);patch.put("marketAsOf",v.marketAsOf);
                     }
-                    if(!"[]".equals(v.criticReviews))patch.put("criticReviews",CriticReviews.merge(b.criticReviews,v.criticReviews));
-                    if(v.drinkFrom!=null&&!v.drinkWindowEvidence.isEmpty()&&b.drinkFrom==null&&b.drinkUntil==null){
+                    if(change.reviews!=null)patch.put("criticReviews",change.reviews);
+                    if(change.window){
                         patch.put("drinkFrom",v.drinkFrom);patch.put("drinkUntil",v.drinkUntil);
                         patch.put("drinkWindowEvidence",v.drinkWindowEvidence);
                     }
-                    if(patch.size()>0&&sql.update("bottles",patch,"id=? AND consumed=0",new String[]{Long.toString(b.id)})!=1)
-                        throw new IllegalStateException("Flasche nicht gefunden. Recherche nicht gespeichert.");
+                    if(patch.size()>0){
+                        if(sql.update("bottles",patch,"id=? AND consumed=0",new String[]{Long.toString(b.id)})!=1)
+                            throw new IllegalStateException("Flasche nicht gefunden. Recherche nicht gespeichert.");
+                        changed++;
+                    }
                 }
             }
-            sql.setTransactionSuccessful();
+            sql.setTransactionSuccessful();return changed;
         }finally{sql.endTransaction();}
     }
     private static ContentValues rackValues(RackLayout r){
