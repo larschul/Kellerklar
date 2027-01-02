@@ -1,7 +1,7 @@
 name: Kellerklar Android
 on:
   push:
-    branches: [kellerklar/android-local-v0.1]
+    branches: [kellerklar/android-local-v0.1, kellerklar/design-stabilisierung]
     paths:
       - 'android/**'
       - '.github/workflows/kellerklar-android.yml'
@@ -59,7 +59,7 @@ jobs:
           grep -F "application-label:'Kellerklar'" /tmp/kellerklar-main-badging.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Kellerklar-0.43-signing-input
+          name: Kellerklar-internal-build-${{ github.sha }}
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
