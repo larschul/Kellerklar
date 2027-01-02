@@ -30,11 +30,12 @@ Build: JVM-Speicher für lokale Android-Paketierung erhöhen. Eine erfolgreiche 
 - Recherchewarteschlange: Anzahl offener Weinpositionen und Flaschen getrennt zeigen; alte Belege und fehlende Daten erkennbar halten. Kostenlose, zuverlässige Online-Datenquellen sind eine offene Aufgabe.
 - Performance mit echtem Inventar und Etikettenbildern; Bild- und Modellzugriff darf die Navigation nicht blockieren.
 
-## Freigabekriterien (alle vor Installation prüfen)
+## Freigabekriterien
 
 - CI: reine Java-Tests, SQLite-Migration, Android-Unit-Tests, vollständige APK-Erstellung und Paketprüfung bestanden.
 - Gleicher Paketname wie installierte Original-App, höhere Versionsnummer, korrektes bisheriges Signaturzertifikat, keine Debug-Signatur als Update.
 - Export eines nicht leeren JSON-Backups; Dateigrösse und Struktur prüfen. Sicherer Rückweg ohne Deinstallation der Original-App.
+- Vor dem ersten Praxistest nur CI-geprüftes und korrekt signiertes reguläres Update zur Verfügung stellen. Kein separates Test-App-Paket.
 - Nach In-Place-Update: Flaschen- und Kellerzahl, Regale, Fotos, Recherchefelder und KI-Modell prüfen; Bestand darf sich nicht unbeabsichtigt ändern.
 - Xiaomi-Praxistest: Start und Statistik öffnen, Keller wechseln, nach Name / Preis / Potenzial sortieren, Filter löschen, Etikett vergrössern, Flasche erfassen, suchen, finden, umlagern, entnehmen, wiederherstellen; JSON-Import und Export prüfen. Eigene Daten nur nach ausdrücklicher Bestätigung tatsächlich ändern.
-- Erst nach diesen Prüfungen wird eine installierbare Version zur Verfügung gestellt. 1.0 setzt bestandene Kernabläufe und vertretbare Bedienbarkeit voraus; eine geschätzte Prozentzahl ersetzt keine Prüfung.
+- Erst nach diesen automatisierten und praktischen Prüfungen gilt die App als stabile Version 1.0. 1.0 setzt bestandene Kernabläufe und vertretbare Bedienbarkeit voraus; eine geschätzte Prozentzahl ersetzt keine Prüfung.
