@@ -125,4 +125,23 @@ public class PriceResearchTest {
         String raw=new JSONObject().put("format","kellerklar-price-research").put("focus","price").put("items",new JSONArray()).toString();
         assertTrue(PriceResearch.parseBatch(raw,PriceResearch.groups(stock,null,false)).priceFocus);
     }
+
+    @Test public void selectsOnlyAnUnambiguousOtherCellarForPreview() throws Exception {
+        Bottle a=bottle(2016,750,"Privat");
+        Bottle b=bottle(2018,750,"Jahrgang");
+        JSONObject root=new JSONObject().put("format","kellerklar-price-research").put("items",new JSONArray()
+            .put(new JSONObject().put("id",ResearchKey.id(a)).put("low",35)
+                .put("source","https://example.test/offer").put("date","2027-01-02")));
+        String raw=root.toString();
+        PriceResearch.ImportTarget found=PriceResearch.resolveImportTarget(raw,Arrays.asList(a,b),"Jahrgang");
+        assertEquals("Privat",found.cellar);assertEquals(1,found.batch.proposals.size());
+        assertSame(a,found.batch.proposals.get(0).group.get(0));assertNull(a.marketLowCents);
+        Bottle same=bottle(2016,750,"Degustation");
+        PriceResearch.ImportTarget ambiguous=PriceResearch.resolveImportTarget(raw,Arrays.asList(a,b,same),"Jahrgang");
+        assertEquals("Jahrgang",ambiguous.cellar);assertEquals(1,ambiguous.batch.unmatched);
+        PriceResearch.ImportTarget chosen=PriceResearch.resolveImportTarget(raw,Arrays.asList(a,b,same),"Degustation");
+        assertEquals("Degustation",chosen.cellar);assertSame(same,chosen.batch.proposals.get(0).group.get(0));
+        PriceResearch.ImportTarget all=PriceResearch.resolveImportTarget(raw,Arrays.asList(a,b,same),null);
+        assertNull(all.cellar);assertEquals(2,all.batch.proposals.get(0).group.size());
+    }
 }

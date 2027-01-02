@@ -44,6 +44,8 @@ import java.util.TreeSet;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.HashSet;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 
 public final class MainActivity extends Activity {
@@ -71,6 +73,16 @@ public final class MainActivity extends Activity {
     private List<Bottle> bottles=new ArrayList<>();
     private static final int PAGE_SIZE=36;
     private int visibleLimit=PAGE_SIZE;
+    // A temporary selection never includes hidden or differently grouped results.
+    private static final int MAX_BULK_GROUPS=100;
+    private boolean bulkMode;
+    private final LinkedHashSet<Long> bulkSelected=new LinkedHashSet<>();
+    private List<List<Bottle>> bulkCards=Collections.emptyList();
+    private final HashMap<Long,CheckBox> bulkChecks=new HashMap<>();
+    private final HashMap<Long,View> bulkHighlights=new HashMap<>();
+    private LinearLayout bulkBar,mainNavigation;
+    private TextView bulkCount;
+    private Button bulkAll,bulkContinue;
     private boolean statistics=false;
     private String returnRackCellar,returnRackName,returnPhysicalRackName;
     private RackZoomViewport.Position returnRackPosition;
@@ -232,6 +244,7 @@ public final class MainActivity extends Activity {
     private void base() {
         // Keep already decoded labels across tab navigation; explicit write paths invalidate.
         cancelSearch();cancelThumbnails(false);
+        discardBulkSelection();bulkBar=null;mainNavigation=null;
         root=vertical(); root.setBackgroundColor(BG);
         root.setOnApplyWindowInsetsListener((v,insets)->{
             int l=insets.getSystemWindowInsetLeft(),t=insets.getSystemWindowInsetTop(),r=insets.getSystemWindowInsetRight(),b=insets.getSystemWindowInsetBottom();
@@ -481,7 +494,7 @@ public final class MainActivity extends Activity {
             HorizontalScrollView chips=new HorizontalScrollView(this);chips.setHorizontalScrollBarEnabled(false);
             activeFilterStrip=horizontal();chips.addView(activeFilterStrip);root.addView(chips);
             gap(root,4);
-            list=scrollBody();visibleLimit=PAGE_SIZE;showResults();
+            list=scrollBody();visibleLimit=PAGE_SIZE;createBulkBar();showResults();
             final EditText activeSearch=search;
             search.addTextChangedListener(new TextWatcher(){
                 public void beforeTextChanged(CharSequence s,int start,int count,int after){}
@@ -551,7 +564,8 @@ public final class MainActivity extends Activity {
             TextView tabLabel=label(names[i],11,color,active[i]||i==2);tabLabel.setGravity(Gravity.CENTER);tabLabel.setSingleLine(true);tab.addView(tabLabel,new LinearLayout.LayoutParams(-1,-2));tab.setContentDescription(names[i]+(active[i]?", ausgewählt":""));tab.setFocusable(true);tab.setSelected(active[i]);
             tab.setOnClickListener(v->actions[tabIndex].run());
             nav.addView(tab,new LinearLayout.LayoutParams(0,dp(64),1));
-        }root.addView(nav);
+        }mainNavigation=nav;root.addView(nav);
+        nav.setVisibility(bulkMode?View.GONE:View.VISIBLE);
     }
     private void intakeMenu(){
         new AlertDialog.Builder(this).setTitle("Wein erfassen").setItems(new String[]{"Etikett scannen","Manuell erfassen","Vom Regal aus erfassen"},(d,i)->{
@@ -1089,6 +1103,8 @@ public final class MainActivity extends Activity {
         ScrollView sc=currentScroll;int y=inventoryScroll;if(sc!=null)sc.post(()->sc.scrollTo(0,y));
     }
     private void resetResults(){
+        if(bulkMode&&!bulkSelected.isEmpty())Toast.makeText(this,"Auswahl wegen geänderter Ansicht aufgehoben",Toast.LENGTH_SHORT).show();
+        discardBulkSelection();
         visibleLimit=PAGE_SIZE;inventoryScroll=0;inventoryLimit=PAGE_SIZE;
         if(currentScroll!=null)currentScroll.scrollTo(0,0);
         showResults();
@@ -2441,14 +2457,13 @@ public final class MainActivity extends Activity {
         dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             try{
                 String raw=val(input);
-                PriceResearch.Batch batch=PriceResearch.parseBatch(raw,PriceResearch.groups(db.list(),cellar,false));
-                dialog.dismiss();reviewResearch(batch,cellar,raw);
+                reviewResearchText(raw,cellar);dialog.dismiss();
             }catch(Exception e){error(e.getMessage());}
         }));dialog.show();
     }
     private void reviewResearchText(String raw,String cellar)throws Exception{
-        PriceResearch.Batch batch=PriceResearch.parseBatch(raw,PriceResearch.groups(db.list(),cellar,false));
-        reviewResearch(batch,cellar,raw);
+        PriceResearch.ImportTarget target=PriceResearch.resolveImportTarget(raw,db.list(),cellar);
+        reviewResearch(target.batch,target.cellar,raw);
     }
     private void selectResearchScope(String raw,AlertDialog preview){
         ArrayList<String> choices=new ArrayList<>(cellarNames());choices.add("Alle Keller");
@@ -2462,28 +2477,31 @@ public final class MainActivity extends Activity {
     }
     private void reviewResearch(PriceResearch.Batch batch,String cellar,String raw){
         List<PriceResearch.Proposal> proposals=batch.proposals;List<List<Bottle>> noResults=batch.noResults;
-        boolean[] selected=new boolean[proposals.size()+noResults.size()];Arrays.fill(selected,0,proposals.size(),true);
+        boolean[] selected=new boolean[proposals.size()+noResults.size()];
         int[] changes=new int[proposals.size()];boolean[] prices=new boolean[proposals.size()],critics=new boolean[proposals.size()],windows=new boolean[proposals.size()];
         try{
             for(int i=0;i<proposals.size();i++){
                 PriceResearch.Proposal p=proposals.get(i);prices[i]=p.value.marketLowCents!=null||p.value.marketValueCents!=null;
                 critics[i]=!"[]".equals(p.value.criticReviews);windows[i]=p.value.drinkFrom!=null;
                 for(Bottle b:p.group)if(PriceResearch.changes(b,p.value).any())changes[i]++;
+                selected[i]=changes[i]>0; // Already imported results are not selected again.
             }
         }catch(Exception e){error("Vorschau konnte nicht erstellt werden: "+e.getMessage());return;}
         LinearLayout body=vertical();body.setPadding(dp(18),dp(8),dp(18),dp(16));ScrollView scroll=new ScrollView(this);scroll.addView(body);
-        TextView scope=label(cellar==null?"Alle Keller":cellar,13,MUTED,true);body.addView(scope);gap(body,8);
+        TextView scope=label("Importziel: "+(cellar==null?"Alle Keller":cellar),14,INK,true);body.addView(scope);gap(body,8);
         LinearLayout hero=vertical();hero.setPadding(dp(14),dp(14),dp(14),dp(14));hero.setBackground(rounded(HERO,16));body.addView(hero);
         TextView headline=label("",29,WINE,true),sub=label("",14,INK,false);
         hero.addView(headline);gap(hero,5);hero.addView(sub);gap(hero,10);
         TextView coverageText=label("",13,MUTED,true);hero.addView(coverageText);gap(body,12);
         TextView warning=label(batch.unmatched+" von "+batch.total+" Dateipositionen stimmen nicht mit dem gewählten Bestand überein. Sie werden nicht importiert.",13,SOON,true);
         if(batch.unmatched>0)body.addView(warning);
+        int already=0;for(int change:changes)if(change==0)already++;
+        if(already>0){gap(body,6);body.addView(label(already+" Positionen bereits aktuell oder durch Bestandsschutz unverändert.",12,MUTED,false));}
         if(!noResults.isEmpty()){gap(body,6);body.addView(label(noResults.size()+" Positionen ohne Treffer. Nur über «Details» zur Rückstellung auswählen.",12,MUTED,false));}
         gap(body,8);
         body.addView(label("Notizen, Lagerort, Fotos, Kaufpreise und bestehende Trinkfenster bleiben erhalten. Neuere Marktwerte werden nicht durch ältere ersetzt; Preise aus Einzelreferenzen ersetzen keine bestehende Schätzung.",13,MUTED,false));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Recherche übernehmen").setView(scroll)
-            .setNegativeButton("Abbrechen",null).setPositiveButton("Alle übernehmen",null).create();
+            .setNegativeButton("Schliessen",null).setPositiveButton("Übernehmen",null).create();
         addButton(body,"Details & Auswahl",false,()->showResearchSelection(batch,selected,()->{
             refreshResearchPreview(dialog,headline,sub,coverageText,proposals,selected,changes,prices,critics,windows);
         }));
@@ -2517,11 +2535,11 @@ public final class MainActivity extends Activity {
             identities++;bottles+=proposals.get(i).group.size();updated+=changes[i];if(prices[i])price++;if(critics[i])critic++;if(windows[i])window++;
         }
         for(int i=proposals.size();i<selected.length;i++)if(selected[i])deferred++;
-        headline.setText(identities+" Weinpositionen");
-        sub.setText(bottles+" passende Flaschen · "+updated+" mit Änderungen"+(deferred>0?" · "+deferred+" zurückstellen":""));
-        coverage.setText(price+" Preise · "+critic+" Kritik · "+window+" Trinkfenster");
+        headline.setText(updated+" "+(updated==1?"Flasche":"Flaschen")+" aktualisieren");
+        sub.setText(identities+" ausgewählte Weinpositionen · "+bottles+" passende Flaschen"+(deferred>0?" · "+deferred+" zurückstellen":""));
+        coverage.setText(price+" mit Preis · "+critic+" mit Kritik · "+window+" mit Trinkfenster");
         Button confirm=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-        confirm.setText(identities==proposals.size()&&identities>0&&deferred==0?"Alle übernehmen":identities>0?"Auswahl übernehmen":"Zurückstellen");
+        confirm.setText(updated>0?"Jetzt übernehmen":deferred>0?"Zurückstellen":identities>0?"Recherche bestätigen":"Keine Änderungen");
         confirm.setEnabled(identities+deferred>0);
     }
     private void showResearchSelection(PriceResearch.Batch batch,boolean[] selected,Runnable refresh){
@@ -2720,16 +2738,17 @@ public final class MainActivity extends Activity {
         List<List<Bottle>> groupedCards=InventoryGroups.cards(matches,combined);
         final List<List<Bottle>> cards=MarketRanking.isMarket(sortOrder)?MarketRanking.sorted(groupedCards,sortOrder,now,b->CriticReviews.averageHundred(b.criticReviews)):groupedCards;
         if(sortButton!=null){sortButton.setText(MarketRanking.shortLabel(sortOrder)+" ▾");sortButton.setContentDescription("Sortieren: "+MarketRanking.LABELS[MarketRanking.clamp(sortOrder)]);}
+        bulkCards=cards;bulkChecks.clear();bulkHighlights.clear();
         HashSet<Long> availablePhotos=db.photoIds();
         LinearLayout resultsHeader=horizontal();resultsHeader.setGravity(android.view.Gravity.CENTER_VERTICAL);
         LinearLayout count=vertical();count.addView(label(cards.size()+" "+(combined?(cards.size()==1?"Wein":"Weine"):(cards.size()==1?"Eintrag":"Einträge")),17,INK,true));
         count.addView(label(found+" "+(found==1?"Flasche":"Flaschen"),12,MUTED,false));
         resultsHeader.addView(count,new LinearLayout.LayoutParams(0,-2,1.15f));
         boolean gallery=uiPrefs().getBoolean("gallery:"+scopeKey(),false);
-        if(found>0){
+        if(found>0&&!bulkMode){
             Button display=button(gallery?"Galerie ▾":"Liste ▾",false,this::inventoryViewMenu);display.setTextSize(13);display.setPadding(dp(4),0,dp(4),0);
             LinearLayout.LayoutParams viewParams=new LinearLayout.LayoutParams(0,dp(48),.9f);viewParams.setMarginEnd(dp(6));resultsHeader.addView(display,viewParams);
-            Button select=button("Auswahl",false,()->selectBulk(cards));select.setTextSize(13);select.setPadding(dp(4),0,dp(4),0);resultsHeader.addView(select,new LinearLayout.LayoutParams(0,dp(48),.9f));
+            Button select=button("Auswählen",false,()->selectBulk(cards,null));select.setTextSize(13);select.setPadding(dp(4),0,dp(4),0);resultsHeader.addView(select,new LinearLayout.LayoutParams(0,dp(48),.9f));
         }
         gap(list,4);list.addView(resultsHeader);gap(list,5);
         if(MarketRanking.isMarket(sortOrder)){
@@ -2739,7 +2758,7 @@ public final class MainActivity extends Activity {
             list.addView(explain);gap(list,5);
         }
         gap(list,4);
-        if(!history&&selectedCellar!=null&&filters[4]!=null&&filters[6]!=null&&!filters[4].isEmpty()&&!filters[6].isEmpty()){
+        if(!bulkMode&&!history&&selectedCellar!=null&&filters[4]!=null&&filters[6]!=null&&!filters[4].isEmpty()&&!filters[6].isEmpty()){
             try{
                 final String currentCellar=selectedCellar,currentRack=filters[4],currentSlot=filters[6];
                 List<Long> allInBin=StorageAreas.binBottleIds(currentCellar,currentRack,currentSlot,bottles);
@@ -2777,15 +2796,21 @@ public final class MainActivity extends Activity {
             String insight=inventoryResearchBrief(group,now);
             if(showWineField("research")&&!insight.isEmpty()){TextView researchLine=label(insight,12,WINE,true);researchLine.setMaxLines(2);researchLine.setEllipsize(android.text.TextUtils.TruncateAt.END);info.addView(researchLine);}
             content.addView(info,new LinearLayout.LayoutParams(0,-2,1));
-            Button more=button("⋯",false,()->cardActions(group));more.setTextSize(21);more.setPadding(0,0,0,0);
-            more.setBackground(ripple(WHITE,12,WHITE));more.setContentDescription("Aktionen für "+b.name);
-            content.addView(more,new LinearLayout.LayoutParams(dp(48),dp(48)));card.addView(content);
-            if(!history){location.setOnClickListener(v->chooseBottle(group,"Flasche im Regal finden",this::findBottleInRack));location.setContentDescription("Lagerorte anzeigen: "+loc);}
-            content.setFocusable(true);content.setBackground(ripple(WHITE,12,WHITE));content.setContentDescription(b.name+", Details öffnen");
-            content.setOnClickListener(v->galleryDetails(group));content.setOnLongClickListener(v->{selectBulk(cards,group);return true;});
+            if(bulkMode){
+                content.addView(bulkCheck(group,card),new LinearLayout.LayoutParams(dp(40),dp(48)));
+            }else{
+                Button more=button("⋯",false,()->cardActions(group));more.setTextSize(21);more.setPadding(0,0,0,0);
+                more.setBackground(ripple(WHITE,12,WHITE));more.setContentDescription("Aktionen für "+b.name);
+                content.addView(more,new LinearLayout.LayoutParams(dp(48),dp(48)));
+            }
+            card.addView(content);
+            if(!history&&!bulkMode){location.setOnClickListener(v->chooseBottle(group,"Flasche im Regal finden",this::findBottleInRack));location.setContentDescription("Lagerorte anzeigen: "+loc);}
+            content.setFocusable(true);if(!bulkMode)content.setBackground(ripple(WHITE,12,WHITE));content.setContentDescription(b.name+(bulkMode?", Auswahl ändern":", Details öffnen"));
+            content.setOnClickListener(v->{if(bulkMode)toggleBulk(group);else galleryDetails(group);});
+            content.setOnLongClickListener(v->{if(bulkMode)toggleBulk(group);else selectBulk(cards,group);return true;});
             list.addView(card,new LinearLayout.LayoutParams(-1,-2));gap(list,6);
         }
-        loadThumbnails(pending);
+        updateBulkBar();loadThumbnails(pending);
         if(cards.size()>visibleLimit)addButton(list,"Weitere "+Math.min(PAGE_SIZE,cards.size()-visibleLimit)+" Einträge anzeigen",false,()->{visibleLimit+=PAGE_SIZE;showResults();});
         if(found==0){
             gap(list,16);LinearLayout empty=dashboardCard(list);
@@ -2803,6 +2828,10 @@ public final class MainActivity extends Activity {
                 if(index>=Math.min(cards.size(),visibleLimit)){row.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));break;}
                 List<Bottle> group=cards.get(index);Bottle b=group.get(0);
                 LinearLayout tile=vertical();tile.setPadding(dp(9),dp(9),dp(9),dp(9));tile.setBackground(surface(WHITE,14,LINE));
+                if(bulkMode){
+                    LinearLayout selection=horizontal();selection.setGravity(Gravity.END);
+                    selection.addView(bulkCheck(group,tile),new LinearLayout.LayoutParams(dp(40),dp(40)));tile.addView(selection);
+                }
                 tile.addView(labelTile(photoBottle(group,availablePhotos),pending),new LinearLayout.LayoutParams(-1,dp(128)));gap(tile,5);
                 TextView title=label(b.name,14,INK,true);title.setLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);tile.addView(title);
                 tile.addView(label((b.vintage==null?"NV":b.vintage)+" · "+group.size()+" Fl.",13,WINE,true));
@@ -2811,8 +2840,9 @@ public final class MainActivity extends Activity {
                 if(!history&&showWineField("maturity")){TextView priority=label(groupMaturity(group,year),11,groupMaturityColor(group,year),true);priority.setSingleLine(true);priority.setEllipsize(android.text.TextUtils.TruncateAt.END);tile.addView(priority);}
                 if(MarketRanking.isMarket(sortOrder))tile.addView(label(marketMetric(group,sortOrder,year),12,WINE,true));
                 String insight=inventoryResearchBrief(group,year);if(showWineField("research")&&!insight.isEmpty())tile.addView(singleLine(insight,11,WINE,true));
-                tile.setFocusable(true);tile.setContentDescription(b.name+" "+(b.vintage==null?"NV":b.vintage)+", Details öffnen");tile.setOnClickListener(v->galleryDetails(group));
-                tile.setOnLongClickListener(v->{selectBulk(cards,group);return true;});
+                tile.setFocusable(true);tile.setContentDescription(b.name+" "+(b.vintage==null?"NV":b.vintage)+(bulkMode?", Auswahl ändern":", Details öffnen"));
+                tile.setOnClickListener(v->{if(bulkMode)toggleBulk(group);else galleryDetails(group);});
+                tile.setOnLongClickListener(v->{if(bulkMode)toggleBulk(group);else selectBulk(cards,group);return true;});
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);if(col==0)lp.setMarginEnd(dp(6));row.addView(tile,lp);
             }
             list.addView(row);gap(list,6);
@@ -3023,39 +3053,81 @@ public final class MainActivity extends Activity {
             +(b.producer.isEmpty()?"":" · "+b.producer)+"\n"+groupLocation(group,true)
             +(b.bottleMl==null?"":" · "+b.bottleMl+" ml");
     }
-    private void selectBulk(List<List<Bottle>> cards){selectBulk(cards,null);}
-    private void selectBulk(List<List<Bottle>> cards,List<Bottle> initial){
-        // A long press selects that card; selection still covers the full filtered result.
-        String[] names=new String[cards.size()];
-        boolean[] selected=new boolean[cards.size()];
-        for(int i=0;i<cards.size();i++){names[i]=bulkLabel(cards.get(i));selected[i]=cards.get(i)==initial;}
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(initial==null?"Weine auswählen":"1 Wein ausgewählt")
-            .setMultiChoiceItems(names,selected,(d,w,on)->{selected[w]=on;updateBulkSelectionTitle((AlertDialog)d,selected);})
-            .setNegativeButton("Abbrechen",null)
-            .setNeutralButton("Alle / keine",null)
-            .setPositiveButton("Weiter",null).create();
-        dialog.setOnShowListener(d->{
-            updateBulkSelectionTitle(dialog,selected);
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
-                boolean all=true;for(boolean on:selected)all&=on;
-                Arrays.fill(selected,!all);
-                for(int i=0;i<selected.length;i++)dialog.getListView().setItemChecked(i,selected[i]);
-                updateBulkSelectionTitle(dialog,selected);
-            });
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-                ArrayList<List<Bottle>> groups=new ArrayList<>();
-                for(int i=0;i<selected.length;i++)if(selected[i])groups.add(cards.get(i));
-                if(groups.isEmpty()){error("Bitte mindestens einen Wein auswählen.");return;}
-                if(groups.size()>100){error("Bitte maximal 100 Einträge gleichzeitig bearbeiten. Nutze bei Bedarf die Filter.");return;}
-                dialog.dismiss();chooseBulkFields(groups);
-            });
-        });dialog.show();
+    private void discardBulkSelection(){
+        bulkMode=false;bulkSelected.clear();bulkChecks.clear();bulkHighlights.clear();
+        bulkCards=Collections.emptyList();
     }
-    private void updateBulkSelectionTitle(AlertDialog dialog,boolean[] selected){
-        int count=0;for(boolean on:selected)if(on)count++;
-        dialog.setTitle(count==0?"Weine auswählen":count+" "+(count==1?"Wein ausgewählt":"Weine ausgewählt"));
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setText(count==selected.length?"Keine":"Alle");
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(count>0);
+    private void createBulkBar(){
+        bulkBar=vertical();bulkBar.setPadding(dp(10),dp(8),dp(10),dp(8));bulkBar.setBackground(surface(WHITE,16,LINE));bulkBar.setVisibility(View.GONE);
+        bulkCount=label("0 Weine ausgewählt",14,INK,true);bulkBar.addView(bulkCount);gap(bulkBar,5);
+        LinearLayout actions=horizontal();
+        Button cancel=button("Abbruch",false,this::exitBulk);cancel.setTextSize(13);cancel.setPadding(dp(4),0,dp(4),0);
+        bulkAll=button("Alle",false,this::toggleAllBulk);bulkAll.setTextSize(13);bulkAll.setPadding(dp(4),0,dp(4),0);
+        bulkContinue=button("Weiter",true,this::continueBulk);bulkContinue.setTextSize(13);bulkContinue.setPadding(dp(5),0,dp(5),0);
+        for(Button action:new Button[]{cancel,bulkAll,bulkContinue}){
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(48),1);
+            if(actions.getChildCount()>0)lp.setMarginStart(dp(5));actions.addView(action,lp);
+        }
+        bulkBar.addView(actions);root.addView(bulkBar);
+    }
+    private void selectBulk(List<List<Bottle>> cards,List<Bottle> initial){
+        if(cards.isEmpty())return;
+        bulkMode=true;bulkSelected.clear();
+        if(initial!=null&&!initial.isEmpty())bulkSelected.add(initial.get(0).id);
+        if(search!=null)((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(search.getWindowToken(),0);
+        renderBulkPreservingScroll();
+    }
+    private void renderBulkPreservingScroll(){
+        ScrollView sc=currentScroll;int y=sc==null?0:sc.getScrollY();showResults();
+        if(sc!=null)sc.post(()->sc.scrollTo(0,y));
+    }
+    private void exitBulk(){
+        discardBulkSelection();renderBulkPreservingScroll();
+    }
+    private CheckBox bulkCheck(List<Bottle> group,View card){
+        long id=group.get(0).id;
+        CheckBox check=new CheckBox(this);check.setButtonTintList(android.content.res.ColorStateList.valueOf(WINE));
+        check.setContentDescription(group.get(0).name+" auswählen");check.setOnClickListener(v->{toggleBulk(group);refreshBulkCard(id);});
+        bulkChecks.put(id,check);bulkHighlights.put(id,card);refreshBulkCard(id);return check;
+    }
+    private void refreshBulkCard(long id){
+        boolean checked=bulkSelected.contains(id);CheckBox check=bulkChecks.get(id);View card=bulkHighlights.get(id);
+        if(check!=null)check.setChecked(checked);
+        if(card!=null){card.setBackground(surface(checked?SOFT:WHITE,14,checked?WINE:LINE));card.setSelected(checked);}
+    }
+    private void toggleBulk(List<Bottle> group){
+        long id=group.get(0).id;
+        if(!bulkSelected.remove(id)){
+            if(bulkSelected.size()>=MAX_BULK_GROUPS){error("Maximal 100 Weinpositionen gleichzeitig bearbeiten. Bitte die Auswahl verkleinern.");return;}
+            bulkSelected.add(id);
+        }
+        refreshBulkCard(id);updateBulkBar();
+    }
+    private void toggleAllBulk(){
+        if(bulkSelected.size()==bulkCards.size()){bulkSelected.clear();}
+        else{
+            if(bulkCards.size()>MAX_BULK_GROUPS){error("Die gefilterte Liste enthält mehr als 100 Weinpositionen. Bitte zuerst enger filtern oder einzelne Weine markieren.");return;}
+            bulkSelected.clear();for(List<Bottle> group:bulkCards)bulkSelected.add(group.get(0).id);
+        }
+        for(Long id:bulkChecks.keySet())refreshBulkCard(id);
+        updateBulkBar();
+    }
+    private void updateBulkBar(){
+        if(bulkBar==null)return;
+        bulkBar.setVisibility(bulkMode?View.VISIBLE:View.GONE);
+        if(mainNavigation!=null)mainNavigation.setVisibility(bulkMode?View.GONE:View.VISIBLE);
+        if(!bulkMode)return;
+        int n=0,fl=0;
+        for(List<Bottle> group:bulkCards)if(bulkSelected.contains(group.get(0).id)){n++;fl+=group.size();}
+        bulkCount.setText(n+" "+(n==1?"Wein":"Weine")+" · "+fl+" "+(fl==1?"Flasche":"Flaschen")+" ausgewählt");
+        bulkAll.setText(n==bulkCards.size()?"Keine":"Alle");bulkAll.setEnabled(!bulkCards.isEmpty());
+        bulkContinue.setEnabled(n>0);
+    }
+    private void continueBulk(){
+        ArrayList<List<Bottle>> selected=new ArrayList<>();
+        for(List<Bottle> group:bulkCards)if(bulkSelected.contains(group.get(0).id))selected.add(group);
+        if(selected.isEmpty()||selected.size()>MAX_BULK_GROUPS)return;
+        chooseBulkFields(selected);
     }
     private void chooseBulkFields(List<List<Bottle>> groups){
         int count=0;for(List<Bottle> group:groups)count+=group.size();
@@ -4280,7 +4352,7 @@ public final class MainActivity extends Activity {
         }catch(Exception e){error("Kamera nicht verfügbar. Nimm ein Foto mit der Kamera-App auf und wähle es anschliessend aus.");}
     }
     private void confirmBack() {if(!formDirty()){finishForm();return;}new AlertDialog.Builder(this).setTitle("Erfassung verlassen?").setMessage("Nicht gespeicherte Änderungen werden verworfen.").setNegativeButton("Weiter bearbeiten",null).setPositiveButton("Verwerfen",(d,w)->finishForm()).show();}
-    @Override public void onBackPressed() { if(editing)confirmBack();else if(racksPage||morePage||!dashboard||statistics){rememberInventory();racksPage=false;dashboard=true;statistics=false;history=false;dashboardRack=null;home();}else super.onBackPressed(); }
+    @Override public void onBackPressed() { if(editing)confirmBack();else if(bulkMode)exitBulk();else if(racksPage||morePage||!dashboard||statistics){rememberInventory();racksPage=false;dashboard=true;statistics=false;history=false;dashboardRack=null;home();}else super.onBackPressed(); }
     private void backupMenu() {
         new AlertDialog.Builder(this).setTitle("Lokale Datensicherung")
             .setItems(new String[]{"Recherchedatei ergänzen (JSON)","Vollständiges Backup (JSON)","Excel-Liste (CSV, ohne Fotos)","Backup wiederherstellen"},(d,w)->{

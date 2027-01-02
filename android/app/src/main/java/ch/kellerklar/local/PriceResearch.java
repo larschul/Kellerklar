@@ -110,6 +110,24 @@ final class PriceResearch {
             this.proposals=proposals;this.noResults=noResults;this.total=total;this.unmatched=unmatched;this.priceFocus=priceFocus;
         }
     }
+    static final class ImportTarget {
+        final String cellar;final Batch batch;
+        ImportTarget(String cellar,Batch batch){this.cellar=cellar;this.batch=batch;}
+    }
+    /** Only suggest a different scope when the preferred cellar has no matches and all matches
+        belong to exactly one other cellar. An explicit confirmation is still required. */
+    static ImportTarget resolveImportTarget(String raw,List<Bottle> stock,String preferred) throws JSONException {
+        Batch batch=parseBatch(raw,groups(stock,preferred,false));
+        if(preferred==null||batch.total==0||batch.unmatched<batch.total)return new ImportTarget(preferred,batch);
+        Batch all=parseBatch(raw,groups(stock,null,false));
+        TreeSet<String> scopes=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for(Proposal p:all.proposals)for(Bottle b:p.group)scopes.add(b.cellar);
+        for(List<Bottle> group:all.noResults)for(Bottle b:group)scopes.add(b.cellar);
+        if(scopes.size()==1){
+            String target=scopes.first();return new ImportTarget(target,parseBatch(raw,groups(stock,target,false)));
+        }
+        return new ImportTarget(preferred,batch);
+    }
     static List<Proposal> parse(String raw,LinkedHashMap<String,List<Bottle>> groups) throws JSONException {
         return parseBatch(raw,groups).proposals;
     }
