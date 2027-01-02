@@ -458,7 +458,7 @@ public final class MainActivity extends Activity {
             list=scrollBody();renderRackOverview();
         }else if(dashboard){
             list=scrollBody();
-            if(statistics)renderDashboard();else renderStart();
+            if(statistics)renderDashboardSafely();else renderStart();
         }else{
             if(history){addButton(root,"Zum aktuellen Bestand",false,this::openInventoryTab);gap(root,6);}
             search=new EditText(this);search.setSingleLine(true);search.setHint("Wein, Produzent, Jahrgang suchen");
@@ -515,6 +515,11 @@ public final class MainActivity extends Activity {
                     canvas.drawRoundRect(3,3,21,21,2,2,p);canvas.drawLine(12,3,12,21,p);canvas.drawLine(3,12,21,12,p);
                 }else if(kind==4){
                     canvas.drawLine(5,12,19,12,p);canvas.drawLine(12,5,12,19,p);
+                }else if(kind==5){
+                    canvas.drawCircle(10,10,5.5f,p);canvas.drawLine(14,14,20,20,p);
+                }else if(kind==6){
+                    canvas.drawRoundRect(3,6,21,20,3,3,p);
+                    canvas.drawRoundRect(8,3,16,7,1,1,p);canvas.drawCircle(12,13,3.8f,p);
                 }else{
                     p.setStyle(android.graphics.Paint.Style.FILL);for(int x=5;x<=19;x+=7)canvas.drawCircle(x,12,1.65f,p);
                 }canvas.restore();
@@ -693,8 +698,8 @@ public final class MainActivity extends Activity {
         }).setNegativeButton("Schliessen",null).show();
     }
     private ArrayList<String> dashboardModules(){
-        String defaults="bestand,suche,regale,trinkreife,neu";
-        if(selectedCellar!=null&&Bottle.normalize(selectedCellar).contains("privat"))defaults="bestand,markt,suche,recherche,regale,trinkreife,neu";
+        String defaults="suche,bestand,regale,trinkreife,neu";
+        if(selectedCellar!=null&&Bottle.normalize(selectedCellar).contains("privat"))defaults="suche,bestand,regale,trinkreife,neu,markt,recherche";
         String saved=uiPrefs().getString(dashboardKey(),defaults);
         ArrayList<String> result=new ArrayList<>();
         HashSet<String> available=new HashSet<>(Arrays.asList(DASH_IDS));for(FilterPreset f:savedFilters())available.add(f.module());
@@ -839,14 +844,15 @@ public final class MainActivity extends Activity {
         hero.setOnClickListener(v->openInventory(false));hero.setFocusable(true);list.addView(hero);gap(list,10);
     }
     private void openMarketRanking(int sort){
-        racksPage=false;dashboard=false;statistics=false;morePage=false;history=false;query="";
-        Arrays.fill(filters,null);maturityFilter=0;sortOrder=sort;inventoryScroll=0;inventoryLimit=PAGE_SIZE;home();
+        String rackFilter=statistics?dashboardRack:null;
+        racksPage=false;dashboard=false;statistics=false;morePage=false;history=false;query="";dashboardRack=null;
+        Arrays.fill(filters,null);filters[4]=rackFilter;maturityFilter=0;sortOrder=sort;inventoryScroll=0;inventoryLimit=PAGE_SIZE;home();
     }
     private void marketRankings(List<Bottle> stock,int year){
         List<List<Bottle>> groups=InventoryGroups.cards(stock,true);
         LinearLayout card=dashboardCard(list);sectionTitle(card,"Höchste bekannte Preise","Alle",()->openMarketRanking(MarketRanking.BEST_PRICE_DESC));
         marketTop(card,groups,MarketRanking.BEST_PRICE_DESC,year);
-        card.addView(label("Marktwert, falls vorhanden; sonst belegter Angebotspreis.",12,MUTED,false));
+        card.addView(label("Marktwert, falls vorhanden; sonst Preisreferenz (auch historische).",12,MUTED,false));
         gap(card,10);sectionTitle(card,"Marktpotenzial","Alle",()->openMarketRanking(MarketRanking.POTENTIAL));
         marketTop(card,groups,MarketRanking.POTENTIAL,year);
         card.addView(label("Indikator aus Kritik und Trinkfenster, keine Renditeprognose.",12,MUTED,false));
@@ -860,13 +866,47 @@ public final class MainActivity extends Activity {
         }
         if(count==0)card.addView(label("Noch keine ausreichend vollständigen Angaben.",13,MUTED,false));
     }
+    private LinearLayout startAction(String title,int icon,boolean primary,Runnable action){
+        LinearLayout tile=horizontal();tile.setGravity(Gravity.CENTER_VERTICAL);
+        tile.setPadding(dp(12),dp(10),dp(12),dp(10));
+        tile.setBackground(ripple(primary?WINE:WHITE,14,primary?WINE:LINE));
+        int color=primary?WHITE:WINE;
+        LinearLayout.LayoutParams iconParams=new LinearLayout.LayoutParams(dp(23),dp(23));iconParams.setMarginEnd(dp(8));
+        tile.addView(navIcon(icon,color),iconParams);
+        tile.addView(label(title,15,primary?WHITE:INK,true),new LinearLayout.LayoutParams(0,-2,1));
+        tile.setMinimumHeight(dp(52));tile.setFocusable(true);tile.setContentDescription(title);tile.setOnClickListener(v->action.run());
+        return tile;
+    }
+    private void startActions(){
+        LinearLayout row=horizontal();
+        LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-1,1);left.setMarginEnd(dp(8));
+        row.addView(startAction("Etikett scannen",6,true,()->newFromScope(true)),left);
+        row.addView(startAction("Wein suchen",5,false,this::quickSearch),new LinearLayout.LayoutParams(0,-1,1));
+        list.addView(row,new LinearLayout.LayoutParams(-1,-2));gap(list,10);
+    }
+    private void marketOverview(DashboardStats.Summary d,boolean valueAlreadyShown){
+        LinearLayout card=dashboardCard(list);
+        sectionTitle(card,"Preise & Marktwert","Statistik ›",()->{dashboard=true;statistics=true;dashboardRack=null;home();});
+        if(!valueAlreadyShown){
+            card.addView(label(d.valued==0?"Noch kein Marktwert":DashboardStats.money(d.marketCents),26,WINE,true));
+            card.addView(label(d.valued+" von "+d.bottles+" Flaschen bewertet",13,MUTED,false));gap(card,6);
+        }
+        int referenced=d.valued+d.referenceOnly;
+        card.addView(label(referenced+" von "+d.bottles+" Flaschen mit Preisangabe",13,INK,true));gap(card,5);
+        progressBar(card,referenced,d.bottles,READY,7);
+        gap(card,10);
+        Button known=button("Nach Preis",false,()->openMarketRanking(MarketRanking.BEST_PRICE_DESC));
+        Button potential=button("Marktpotenzial",false,()->openMarketRanking(MarketRanking.POTENTIAL));
+        pair(card,known,potential);
+        addButton(card,"Recherchedatei importieren",true,()->pickResearchFile(defaultResearchCellar()));
+    }
     private void renderStart(){
         int year=Calendar.getInstance().get(Calendar.YEAR);
         DashboardStats.Summary d=DashboardStats.summarize(bottles,selectedCellar,null,year);
         ArrayList<LabelThumb> pending=new ArrayList<>();
         sectionTitle(list,"Übersicht","Anpassen",this::dashboardSetup);
         ArrayList<String> modules=dashboardModules();
-        boolean combinedMarket=modules.contains("bestand")&&modules.contains("markt")&&modules.indexOf("markt")==modules.indexOf("bestand")+1;
+        boolean combinedMarket=modules.contains("bestand")&&modules.contains("markt");
         for(String id:modules){
             if(id.startsWith("filter:")){
                 FilterPreset preset=presetForModule(id);if(preset!=null){
@@ -876,26 +916,23 @@ public final class MainActivity extends Activity {
             }
             switch(id){
                 case "bestand":stockHero(d,combinedMarket);break;
-                case "suche":{
-                    Button find=button("⌕  Wein, Produzent, Jahrgang suchen",false,this::quickSearch);find.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);find.setTextColor(MUTED);find.setTextSize(14);
-                    list.addView(find,new LinearLayout.LayoutParams(-1,dp(48)));gap(list,12);break;
-                }
+                case "suche":startActions();break;
                 case "trinkreife":{
-                    LinearLayout card=dashboardCard(list);card.addView(label("Trinkreife",19,WINE,true));gap(card,8);
-                    String[] labels={"Überschritten","Bald trinken","Trinkbereit","Weiter lagern","Ohne Trinkfenster"};int[] values={4,6,8,3,5};
-                    for(int i=0;i<5;i++){final int f=values[i];legendLine(card,labels[i],Integer.toString(d.maturity[i]),MATURITY_COLORS[i],()->dashboardDrill(-1,null,null,f));}
-                    if(d.maturity[0]+d.maturity[1]>0)addButton(card,"Dringend trinken",true,()->dashboardDrill(-1,null,null,7));break;
+                    LinearLayout card=dashboardCard(list);sectionTitle(card,"Trinkreife","Details ›",()->{dashboard=true;statistics=true;dashboardRack=null;home();});
+                    int urgent=d.maturity[0]+d.maturity[1];
+                    gap(card,4);card.addView(label(urgent+" Flaschen bald trinken",21,urgent>0?URGENT:READY,true));
+                    if(d.bottles>0){
+                        gap(card,8);LinearLayout track=horizontal();track.setBackground(rounded(WHITE,5));track.setClipToOutline(true);
+                        for(int i=0;i<d.maturity.length;i++)if(d.maturity[i]>0){View seg=new View(this);seg.setBackgroundColor(MATURITY_COLORS[i]);track.addView(seg,new LinearLayout.LayoutParams(0,dp(8),d.maturity[i]));}
+                        track.setContentDescription("Trinkreifeverteilung");card.addView(track,new LinearLayout.LayoutParams(-1,dp(8)));
+                    }
+                    gap(card,5);card.addView(label(d.maturity[2]+" trinkbereit · "+d.maturity[3]+" lagern · "+d.maturity[4]+" offen",13,MUTED,false));
+                    if(urgent>0)addButton(card,"Dringend trinken ansehen",true,()->dashboardDrill(-1,null,null,7));break;
                 }
                 case "regale":dashboardRacks();break;
                 case "neu":dashboardRecent(false,pending);break;
                 case "archiv":dashboardRecent(true,pending);break;
-                case "markt":{
-                    if(combinedMarket){LinearLayout coverageCard=dashboardCard(list);priceCoverage(coverageCard,d);addButton(coverageCard,"Statistik & Auswertungen",false,()->{dashboard=true;statistics=true;dashboardRack=null;home();});marketRankings(d.stock,year);break;}
-                    LinearLayout card=dashboardCard(list);card.addView(label(d.valued==d.bottles&&d.bottles>0?"Geschätzter Gesamtmarktwert":"Marktwert · erfasster Teil",17,WINE,true));card.addView(label(d.valued==0?"Noch nicht bewertet":DashboardStats.money(d.marketCents),26,WINE,true));
-                    card.addView(label(d.valued+" / "+d.bottles+" Flaschen bewertet",13,MUTED,false));gap(card,5);progressBar(card,d.valued,d.bottles,WINE,6);
-                    priceCoverage(card,d);
-                    addButton(card,"Statistik & Auswertungen",false,()->{dashboard=true;statistics=true;dashboardRack=null;home();});marketRankings(d.stock,year);break;
-                }
+                case "markt":marketOverview(d,combinedMarket);break;
                 case "recherche":{
                     LinearLayout card=dashboardCard(list);sectionTitle(card,"Recherchefortschritt",null,null);
                     PriceResearch.Coverage rc=PriceResearch.Coverage.of(PriceResearch.groups(d.stock,selectedCellar,false));
@@ -906,7 +943,7 @@ public final class MainActivity extends Activity {
                     coverage(card,"Positionen mit Preisangabe",rc.anyPrice,rc.total);
                     coverage(card,"Preisreferenzen",rc.references,rc.total);
                     coverage(card,"Marktwertschätzungen",rc.estimates,rc.total);
-                    addButton(card,"Recherchedatei importieren",true,()->pickResearchFile(defaultResearchCellar()));
+                    if(!modules.contains("markt"))addButton(card,"Recherchedatei importieren",true,()->pickResearchFile(defaultResearchCellar()));
                     addButton(card,"Recherche verwalten",false,this::researchMenu);break;
                 }
                 case "daten":{LinearLayout card=dashboardCard(list);card.addView(label("Datenqualität",19,WINE,true));coverage(card,"Trinkfenster",d.bottles-d.maturity[4],d.bottles);coverage(card,"Bewertete Flaschen",d.valued,d.bottles);addButton(card,"Bestand prüfen",false,this::qualityMenu);break;}
@@ -1060,7 +1097,8 @@ public final class MainActivity extends Activity {
         racksPage=false;dashboard=false;statistics=false;history=consumed;home();
     }
     private void dashboardDrill(int field,String value,String country,int maturity){
-        racksPage=false;dashboard=false;statistics=false;history=false;query="";Arrays.fill(filters,null);filters[4]=dashboardRack;
+        String rackFilter=statistics?dashboardRack:null;
+        racksPage=false;dashboard=false;statistics=false;history=false;query="";dashboardRack=null;Arrays.fill(filters,null);filters[4]=rackFilter;
         if(field>=0)filters[field]=value;if(country!=null)filters[0]=country;
         maturityFilter=maturity;sortOrder=maturity>0?1:0;home();
     }
@@ -1118,9 +1156,21 @@ public final class MainActivity extends Activity {
         gap(card,8);sectionTitle(card,"Preisabdeckung",null,null);
         legendLine(card,"Mit Marktwert",Integer.toString(d.valued),WINE,()->dashboardDrill(8,"Bewertet",null,0));
         legendLine(card,"Nur Preisreferenz",Integer.toString(d.referenceOnly),READY,()->dashboardDrill(8,"Nur Preisreferenz",null,0));
-        if(d.referenceOnly>0)card.addView(label("Summe der separaten Angebotsreferenzen: "+DashboardStats.money(d.referenceOnlyCents),12,MUTED,false));
+        if(d.referenceOnly>0)card.addView(label("Preisreferenzen können auch historisch sein. Nicht im Marktwert enthalten.",12,MUTED,false));
         legendLine(card,"Ohne Preis",Integer.toString(d.bottles-d.valued-d.referenceOnly),MUTED,()->dashboardDrill(8,"Ohne Preis",null,0));
         addButton(card,"Preise recherchieren",false,()->researchActions(defaultResearchCellar()));
+    }
+    private void renderDashboardSafely(){
+        try{renderDashboard();}
+        catch(RuntimeException e){
+            android.util.Log.e("Kellerklar","Statistik konnte nicht aufgebaut werden",e);
+            list.removeAllViews();
+            LinearLayout card=dashboardCard(list);
+            card.addView(label("Statistik nicht verfügbar",20,INK,true));
+            card.addView(label("Die Ansicht konnte nicht geladen werden. Dein Bestand wurde nicht verändert.",14,MUTED,false));
+            addButton(card,"Erneut versuchen",true,this::home);
+            addButton(card,"Zur Startseite",false,()->{statistics=false;dashboardRack=null;home();});
+        }
     }
     private void renderDashboard(){
         DashboardStats.Summary d=DashboardStats.summarize(bottles,selectedCellar,dashboardRack,Calendar.getInstance().get(Calendar.YEAR));
@@ -1136,13 +1186,12 @@ public final class MainActivity extends Activity {
         value.addView(label(d.priced==0?"–":DashboardStats.money(d.purchaseCents),21,INK,true));
         value.addView(label(d.priced+" von "+d.bottles+" Flaschen mit Kaufpreis",12,MUTED,false));
         if(d.valued<d.bottles)value.addView(label("Fehlende Marktwerte werden nicht als null bewertet.",12,MUTED,false));
-        pair(list,button("Regalansicht",true,this::rackMenu),button("Weinrecherche",false,this::researchMenu));gap(list,8);
+        marketRankings(d.stock,Calendar.getInstance().get(Calendar.YEAR));
+        pair(list,button("Regalansicht",false,this::rackMenu),button("Weinrecherche",false,this::researchMenu));gap(list,8);
         int open=0;for(Bottle b:d.stock)if(b.isPendingLabel())open++;
         if(open>0)addButton(list,"Offene Etiketten · "+open,false,()->{
             dashboard=false;history=false;query=Bottle.OPEN_LABEL_NAME;Arrays.fill(filters,null);filters[4]=dashboardRack;maturityFilter=0;home();
         });
-        pair(list,button("Essensbegleitung",false,this::foodPairing),button("Datensicherung",false,this::backupMenu));gap(list,8);
-        addButton(list,"KI-Scan einrichten",false,this::aiSettings);gap(list,8);
         if(dashboardRack!=null&&!dashboardRack.isEmpty()&&selectedCellar!=null){
             RackLayout rack=findRack(selectedCellar,dashboardRack);
             if(rack!=null){int used=0;for(Bottle b:rack.occupied(bottles))if(b!=null)used++;
@@ -2846,7 +2895,7 @@ public final class MainActivity extends Activity {
         String critics=CriticReviews.display(b.criticReviews,true);
         if(critics.isEmpty())body.addView(label("Noch keine belegte Bewertung",12,MUTED,false));else linkedText(body,critics);
         gap(body,6);body.addView(label("Geschätzter Marktwert pro Flasche: "+(b.marketValueCents==null?"Offen":DashboardStats.money(b.marketValueCents)),14,INK,true));
-        if(b.marketLowCents!=null)body.addView(label("Günstigstes belegtes Angebot: "+DashboardStats.money(b.marketLowCents),12,MUTED,false));
+        if(b.marketLowCents!=null)body.addView(label("Belegte Preisreferenz: "+DashboardStats.money(b.marketLowCents),12,MUTED,false));
         if(!b.marketSource.isEmpty())linkedText(body,b.marketSource+(b.marketAsOf.isEmpty()?"":" · Stand "+b.marketAsOf));
     }
     private void galleryDetails(List<Bottle> group){
